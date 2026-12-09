@@ -28,3 +28,10 @@ A migration inicial está em `supabase/migrations/0001_initial_schema.sql`. Revi
 
 ## Situação
 Fundação inicial do MVP. Dados exibidos na interface são demonstrativos até a integração com o projeto Supabase.
+
+## Autenticação e configuração familiar
+- O primeiro usuário cria uma conta por e-mail e senha. Se a confirmação de e-mail estiver habilitada no Supabase Auth, deve confirmar o endereço antes de entrar.
+- Após entrar, cria o espaço familiar; um trigger registra automaticamente o criador como owner.
+- O owner gera um convite vinculado ao e-mail da pessoa convidada. O código expira em 14 dias e só pode ser aceito por uma conta autenticada com o mesmo e-mail.
+- O código é compartilhado manualmente nesta versão inicial; o envio automático por e-mail será configurado quando houver um provedor de e-mail transacional.
+- A pessoa convidada cria sua própria conta com o e-mail informado e aceita o código no primeiro acesso.
