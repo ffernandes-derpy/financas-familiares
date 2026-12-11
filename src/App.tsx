@@ -75,8 +75,8 @@ export default function App() {
     const loadDashboard = async () => {
       setDashboardLoading(true); setDashboardError("");
       const today = new Date();
-      const from = new Date(today.getFullYear(), today.getMonth()-5, 1);
-      const until = new Date(today.getFullYear(), today.getMonth()+1, 1);
+      const from = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth()-5, 1);
+      const until = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth()+1, 1);
       const results = await Promise.all([
         client.from("transactions").select("id,kind,description,amount,occurred_on,category_id").eq("family_id",family.id).gte("occurred_on",isoDate(from)).lt("occurred_on",isoDate(until)).order("occurred_on",{ascending:false}),
         client.from("debts").select("id,creditor,description,current_balance,monthly_amount,active").eq("family_id",family.id).eq("active",true),
@@ -114,7 +114,7 @@ export default function App() {
     };
     void loadDashboard();
     return () => { alive = false; };
-  }, [client,family?.id]);
+  }, [client,family?.id,selectedMonth]);
 
   const monthTransactions = useMemo(() => transactions.filter((t) => t.occurred_on>=isoDate(selectedMonth) && t.occurred_on<isoDate(new Date(selectedMonth.getFullYear(),selectedMonth.getMonth()+1,1))),[transactions,selectedMonth]);
   const income = monthTransactions.filter((t)=>t.kind==="income").reduce((s,t)=>s+Number(t.amount),0);
@@ -189,6 +189,5 @@ export default function App() {
         <section className="panel transactions-panel"><div className="panel-heading"><div><h3>Movimentações recentes</h3><p>Últimos lançamentos registrados</p></div><span className="view-note">Exibindo até 7 registros</span></div>{recentTransactions.length?<div className="transaction-table"><div className="transaction-head"><span>DESCRIÇÃO</span><span>CATEGORIA</span><span>DATA</span><span>VALOR</span></div>{recentTransactions.map(t=><div className="transaction-row" key={t.id}><div className="transaction-description"><span className={"transaction-symbol "+t.kind}>{t.kind==="income"?<ArrowDownLeft size={16}/>:t.kind==="expense"?<ArrowUpRight size={16}/>:<ArrowRight size={16}/>}</span><strong>{t.description}</strong></div><span className="transaction-category">{t.category_id?categoryMap.get(t.category_id)??"Sem categoria":"Sem categoria"}</span><span className="transaction-date">{dateBR(t.occurred_on)}</span><strong className={t.kind==="income"?"positive-text":t.kind==="expense"?"negative-text":""}>{t.kind==="expense"?"−":t.kind==="income"?"+":""} {money(Number(t.amount))}</strong></div>)}</div>:<div className="empty-state"><div className="empty-icon"><Wallet size={22}/></div><strong>Seu painel está pronto para começar</strong><p>Quando cadastrarmos suas receitas e despesas, os indicadores e gráficos serão preenchidos automaticamente.</p></div>}</section>
         <section className="dashboard-bottom"><div className="panel debt-summary"><div className="panel-heading"><div><h3>Compromissos financeiros</h3><p>Resumo das dívidas cadastradas</p></div><ReceiptText size={19}/></div>{debts.length?debts.slice(0,4).map(d=><div className="debt-row" key={d.id}><div><strong>{d.creditor}</strong><span>{d.description}</span></div><div><b>{money(Number(d.current_balance??0))}</b><small>Parcela: {money(Number(d.monthly_amount??0))}</small></div></div>):<div className="empty-inline">Nenhuma dívida cadastrada. Em breve você poderá registrar empréstimos, financiamentos e acordos.</div>}</div><div className="panel guidance-panel"><div className="guidance-icon"><HeartHandshake size={22}/></div><h3>Organização em conjunto</h3><p>Você e os demais membros da família compartilham o mesmo painel. Cada lançamento fica disponível para todos os integrantes autorizados.</p><div className="guidance-security"><ShieldCheck size={16}/> Ambiente familiar protegido</div></div></section>
       </>}</div><footer className="dashboard-footer">Finanças da Família · Dados compartilhados com segurança · Valores em reais (R$)</footer></section>
-    </section>
   </main>;
 }
