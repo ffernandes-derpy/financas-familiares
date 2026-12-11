@@ -182,3 +182,8 @@
 .budget-row-bottom .row-actions{flex:none}
 @media(max-width:760px){.budget-metrics{grid-template-columns:1fr 1fr}.budget-row-bottom{align-items:flex-start;flex-direction:column}.budget-row-bottom .row-actions{width:100%;justify-content:flex-start}}
 @media(max-width:430px){.budget-metrics{grid-template-columns:1fr 1fr}}
+
+/* Contas recorrentes */
+.recurring-row .row-actions{flex:none}
+.recurring-row .positive-text,.recurring-row .negative-text{font-size:10px}
+@media(max-width:600px){.recurring-row .row-actions{justify-content:flex-start;flex-wrap:wrap}}
