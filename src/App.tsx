@@ -80,9 +80,9 @@ export default function App() {
       const results = await Promise.all([
         client.from("transactions").select("id,kind,description,amount,occurred_on,category_id").eq("family_id",family.id).gte("occurred_on",isoDate(from)).lt("occurred_on",isoDate(until)).order("occurred_on",{ascending:false}),
         client.from("debts").select("id,creditor,description,current_balance,monthly_amount,active").eq("family_id",family.id).eq("active",true),
-        client.from("credit_card_invoices").select("id,credit_card_id,original_amount,due_on,reference_month").eq("family_id",family.id).gte("due_on",isoDate(new Date(today.getFullYear(),today.getMonth()-1,1))).order("due_on",{ascending:true}),
+        client.from("credit_card_invoices").select("id,credit_card_id,original_amount,due_on,reference_month").eq("family_id",family.id).order("due_on",{ascending:true}),
         client.from("categories").select("id,name,kind").eq("family_id",family.id),
-        client.from("credit_cards").select("id,name,issuer").eq("family_id",family.id).eq("active",true)
+        client.from("credit_cards").select("id,name,issuer").eq("family_id",family.id)
       ]);
       if (!alive) return;
       const failed = results.find((r) => r.error);
