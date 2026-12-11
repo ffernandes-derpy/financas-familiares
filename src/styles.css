@@ -216,3 +216,11 @@
 .cashflow-detail-list small{display:block;color:var(--text-secondary);font-size:10px;margin-top:3px}
 @media(max-width:760px){.cashflow-breakdown{grid-template-columns:1fr 1fr}}
 @media(max-width:520px){.cashflow-chart{gap:5px}.cashflow-breakdown{grid-template-columns:1fr}.cashflow-month-heading{align-items:flex-start;flex-direction:column}}
+
+/* Planejamento financeiro */
+.planning-module{gap:16px}
+.planning-module>.panel{padding:20px}
+.planning-module .transaction-form-grid{margin-top:14px}
+.planning-module .metric-grid{margin-top:18px}
+.planning-module .form-hint{margin-top:14px;line-height:1.6}
+@media(max-width:760px){.planning-module>.panel{padding:15px}.planning-module .budget-metrics{grid-template-columns:1fr 1fr}}
