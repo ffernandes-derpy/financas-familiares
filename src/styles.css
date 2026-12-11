@@ -165,3 +165,20 @@
 .cards-summary{font:800 14px Manrope,sans-serif;color:#29435d;white-space:nowrap}
 .module-list>.panel-heading>strong{font:800 15px Manrope,sans-serif;color:#29435d}
 @media(max-width:600px){.cards-summary{font-size:12px}.module-list>.panel-heading{align-items:center}}
+
+
+/* Orçamento familiar */
+.budget-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
+.budget-row{padding:15px 4px;border-top:1px solid #eef1f4;display:grid;gap:9px}
+.budget-row-top,.budget-row-bottom{display:flex;align-items:center;justify-content:space-between;gap:12px}
+.budget-row-top>div:first-child{display:grid;gap:4px;min-width:0}
+.budget-row-top strong{font-size:11px;color:#34495e}
+.budget-row-top span,.budget-row-bottom>span{font-size:9px;color:#8996a4;line-height:1.5}
+.budget-values{display:grid;gap:3px;text-align:right;white-space:nowrap}
+.budget-values b{font:700 12px Manrope,sans-serif;color:#3d566f}
+.budget-track{height:8px;border-radius:20px;background:#edf1f5;overflow:hidden}
+.budget-progress{height:100%;border-radius:20px;background:#68a98b;transition:width .2s}
+.budget-progress.exceeded{background:#d8796e}
+.budget-row-bottom .row-actions{flex:none}
+@media(max-width:760px){.budget-metrics{grid-template-columns:1fr 1fr}.budget-row-bottom{align-items:flex-start;flex-direction:column}.budget-row-bottom .row-actions{width:100%;justify-content:flex-start}}
+@media(max-width:430px){.budget-metrics{grid-template-columns:1fr 1fr}}
