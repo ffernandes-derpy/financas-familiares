@@ -7,7 +7,7 @@ type Family = { id: string; name: string };
 type Membership = { family_id: string; role: "owner" | "member" };
 type Transaction = { id: string; kind: "income" | "expense" | "transfer"; description: string; amount: number | string; occurred_on: string; category_id: string | null; account_id?: string | null };
 type Debt = { id: string; debt_type: string; creditor: string; description: string; original_amount: number | string | null; current_balance: number | string | null; monthly_amount: number | string | null; annual_interest_rate: number | string | null; due_day: number | null; start_date: string | null; end_date: string | null; notes: string | null; active: boolean };
-type FinancialGoal = { id:string; goal_name:string; goal_type:"savings"|"spending_limit"|"debt_payment"; target_month:string; target_amount:number|string; notes:string|null };
+type FinancialGoal = { id:string; goal_name:string; goal_type:"savings"|"spending_limit"|"debt_payment"; target_month:string; target_amount:number|string; category_id:string|null; notes:string|null };
 type DebtPayment = { id: string; debt_id: string; amount: number | string; principal_amount: number | string | null; interest_amount: number | string | null; paid_on: string; notes: string | null };
 type Invoice = { id: string; credit_card_id: string; original_amount: number | string; due_on: string; reference_month: string };
 type Category = { id: string; name: string; kind: string; color?: string | null };
@@ -69,7 +69,7 @@ export default function App() {
   const [cashflowData,setCashflowData]=useState<CashflowSource|null>(null);
   const [cashflowLoading,setCashflowLoading]=useState(false);
   const [cashflowError,setCashflowError]=useState("");
-  const [financialGoals,setFinancialGoals]=useState<FinancialGoal[]>([]);
+  const [financialGoals,setFinancialGoals]=useState<FinancialGoal[]>([]); const [goalProgress,setGoalProgress]=useState<Record<string,number>>({}); const [editingGoalId,setEditingGoalId]=useState<string|null>(null); const [goalCategoryId,setGoalCategoryId]=useState("");
   const [goalName,setGoalName]=useState(""); const [goalType,setGoalType]=useState<FinancialGoal["goal_type"]>("savings"); const [goalAmount,setGoalAmount]=useState(""); const [goalNotes,setGoalNotes]=useState(""); const [showGoalForm,setShowGoalForm]=useState(false);
   const [extraDebtBudget,setExtraDebtBudget]=useState("0"); const [payoffStrategy,setPayoffStrategy]=useState<"snowball"|"avalanche">("snowball");
   const [debts, setDebts] = useState<Debt[]>([]);
@@ -481,16 +481,30 @@ export default function App() {
   };
   const refreshFinancialGoals=async()=>{
     if(!client||!family?.id)return;
-    const {data,error}=await client.from("financial_goals").select("id,goal_name,goal_type,target_month,target_amount,notes").eq("family_id",family.id).eq("target_month",isoDate(selectedMonth)).order("created_at");
-    if(error)throw error;setFinancialGoals((data??[]) as FinancialGoal[]);
+    const start=isoDate(selectedMonth),end=isoDate(new Date(selectedMonth.getFullYear(),selectedMonth.getMonth()+1,1));
+    const [goalsResult,transactionsResult,paymentsResult]=await Promise.all([
+      client.from("financial_goals").select("id,goal_name,goal_type,target_month,target_amount,category_id,notes").eq("family_id",family.id).eq("target_month",start).order("created_at"),
+      client.from("transactions").select("kind,amount,occurred_on,category_id").eq("family_id",family.id).gte("occurred_on",start).lt("occurred_on",end).in("kind",["income","expense"]),
+      client.from("debt_payments").select("amount,paid_on").eq("family_id",family.id).gte("paid_on",start).lt("paid_on",end)
+    ]);
+    if(goalsResult.error)throw goalsResult.error;if(transactionsResult.error)throw transactionsResult.error;if(paymentsResult.error)throw paymentsResult.error;
+    const goals=(goalsResult.data??[]) as FinancialGoal[];
+    const txs=transactionsResult.data??[],payments=paymentsResult.data??[];
+    const debtTotal=payments.reduce((sum,p)=>sum+Number(p.amount),0);
+    const progress:Record<string,number>={};
+    goals.forEach(g=>{progress[g.id]=g.goal_type==="debt_payment"?debtTotal:txs.filter(t=>t.kind===(g.goal_type==="savings"?"income":"expense")&&g.category_id&&t.category_id===g.category_id).reduce((sum,t)=>sum+Number(t.amount),0);});
+    setFinancialGoals(goals);setGoalProgress(progress);
   };
+  const resetGoalForm=()=>{setShowGoalForm(false);setEditingGoalId(null);setGoalName("");setGoalType("savings");setGoalAmount("");setGoalCategoryId("");setGoalNotes("");};
+  const editFinancialGoal=(g:FinancialGoal)=>{setEditingGoalId(g.id);setGoalName(g.goal_name);setGoalType(g.goal_type);setGoalAmount(String(g.target_amount));setGoalCategoryId(g.category_id??"");setGoalNotes(g.notes??"");setShowGoalForm(true);};
   const saveFinancialGoal=async(e:FormEvent)=>{
     e.preventDefault();if(!client||!family?.id)return;
     const amount=Number(goalAmount.replace(",","."));
-    if(!goalName.trim()||!Number.isFinite(amount)||amount<=0){setError("Informe nome e valor de meta maior que zero.");return;}
+    const categoryRequired=goalType!=="debt_payment";const selectedCategory=categories.find(c=>c.id===goalCategoryId);if(!goalName.trim()||!Number.isFinite(amount)||amount<=0||(categoryRequired&&!selectedCategory)|| (goalType==="savings"&&selectedCategory?.kind!=="income") || (goalType==="spending_limit"&&selectedCategory?.kind!=="expense")){setError("Informe nome, valor e uma categoria compatível com o tipo da meta.");return;}
     setBusy(true);setError("");setMessage("");
-    const {error}=await client.from("financial_goals").insert({family_id:family.id,goal_name:goalName.trim(),goal_type:goalType,target_month:isoDate(selectedMonth),target_amount:amount,notes:goalNotes.trim()||null});
-    if(error)setError(error.message);else{setGoalName("");setGoalAmount("");setGoalNotes("");setShowGoalForm(false);await refreshFinancialGoals();setMessage("Meta financeira cadastrada.");}
+    const payload={goal_name:goalName.trim(),goal_type:goalType,target_month:isoDate(selectedMonth),target_amount:amount,category_id:categoryRequired?goalCategoryId:null,notes:goalNotes.trim()||null};
+    const result=editingGoalId?await client.from("financial_goals").update(payload).eq("id",editingGoalId).eq("family_id",family.id):await client.from("financial_goals").insert({family_id:family.id,...payload});
+    if(result.error)setError(result.error.message);else{resetGoalForm();await refreshFinancialGoals();setMessage(editingGoalId?"Meta atualizada.":"Meta financeira cadastrada.");}
     setBusy(false);
   };
   const deleteFinancialGoal=async(id:string)=>{
@@ -648,9 +662,10 @@ export default function App() {
             <label>Nome da meta<input value={goalName} onChange={e=>setGoalName(e.target.value)} required maxLength={120} placeholder="Ex.: Reservar para emergência"/></label>
             <label>Tipo<select value={goalType} onChange={e=>setGoalType(e.target.value as FinancialGoal["goal_type"])}><option value="savings">Economizar / reserva</option><option value="spending_limit">Limite de gastos</option><option value="debt_payment">Pagamento de dívidas</option></select></label>
             <label>Valor-alvo mensal (R$)<input type="number" min="0.01" step="0.01" value={goalAmount} onChange={e=>setGoalAmount(e.target.value)} required/></label>
+            {goalType!=="debt_payment"&&<label>Categoria para apuração<select value={goalCategoryId} onChange={e=>setGoalCategoryId(e.target.value)} required><option value="">Selecione a categoria</option>{categories.filter(c=>c.kind===(goalType==="savings"?"income":"expense")).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>}
             <label>Observações<input value={goalNotes} onChange={e=>setGoalNotes(e.target.value)} maxLength={500} placeholder="Opcional"/></label>
-          </div><div className="form-actions"><button type="button" className="secondary-button" onClick={()=>setShowGoalForm(false)}>Cancelar</button><button className="primary-button" disabled={busy}>Salvar meta</button></div></form>}
-          {financialGoals.length?financialGoals.map(g=><div className="setting-row" key={g.id}><div><strong>{g.goal_name}</strong><span>{{savings:"Reserva / economia",spending_limit:"Limite de gastos",debt_payment:"Pagamento de dívidas"}[g.goal_type]} · Alvo: <b>{money(Number(g.target_amount))}</b>{g.notes?" · "+g.notes:""}</span></div><div className="row-actions"><button type="button" className="danger-action" onClick={()=>deleteFinancialGoal(g.id)} disabled={busy}>Excluir</button></div></div>):<div className="empty-state"><strong>Nenhuma meta cadastrada para este mês</strong><p>Comece criando metas mensais para 2027. Use o seletor de mês no topo para alternar os períodos.</p></div>}
+          </div><div className="form-actions"><button type="button" className="secondary-button" onClick={resetGoalForm}>Cancelar</button><button className="primary-button" disabled={busy}>{editingGoalId?"Atualizar meta":"Salvar meta"}</button></div></form>}
+          {financialGoals.length?financialGoals.map(g=>{const target=Number(g.target_amount),actual=goalProgress[g.id]??0,ratio=target>0?actual/target*100:0,limit=g.goal_type==="spending_limit",remaining=target-actual,cat=categories.find(c=>c.id===g.category_id);return <div className="goal-progress-row" key={g.id}><div className="goal-progress-heading"><div><strong>{g.goal_name}</strong><span>{{savings:"Reserva / economia",spending_limit:"Limite de gastos",debt_payment:"Pagamento de dívidas"}[g.goal_type]}{cat?" · "+cat.name:""}</span></div><strong className={limit&&remaining<0?"negative-text":""}>{money(actual)} <small>/ {money(target)}</small></strong></div><div className="goal-progress-track"><div className={"goal-progress-fill"+(limit&&ratio>100?" over":"")} style={{width:Math.min(100,ratio)+"%"}}/></div><div className="goal-progress-footer"><span>{limit?(remaining>=0?"Restam "+money(remaining)+" do limite":"Limite excedido em "+money(-remaining)):actual>=target?"Meta atingida!":"Faltam "+money(Math.max(0,remaining))}</span><span>{Math.round(ratio)}% {limit?"utilizado":"atingido"}</span></div>{!cat&&g.goal_type!=="debt_payment"&&<p className="form-hint">Vincule uma categoria para começar a apurar o realizado.</p>}<div className="row-actions"><button type="button" onClick={()=>editFinancialGoal(g)} disabled={busy}>Editar</button><button type="button" className="danger-action" onClick={()=>deleteFinancialGoal(g.id)} disabled={busy}>Excluir</button></div></div>;}):<div className="empty-state"><strong>Nenhuma meta cadastrada para este mês</strong><p>Comece criando metas mensais para 2027. Use o seletor de mês no topo para alternar os períodos.</p></div>}
         </div>
         <div className="panel module-list"><div className="panel-heading"><div><h3>Simulador de quitação de dívidas</h3><p>Simulação matemática baseada no saldo atual, parcela mensal e taxa anual informados nos cadastros.</p></div></div>
           <div className="transaction-form-grid">
@@ -660,7 +675,7 @@ export default function App() {
           <div className="metric-grid budget-metrics"><article className="metric-card"><div className="metric-label">DÍVIDAS CONSIDERADAS</div><strong>{payoffProjection.count}</strong><small>Somente dívidas ativas com saldo positivo</small></article><article className="metric-card"><div className="metric-label">PRAZO ESTIMADO</div><strong>{payoffProjection.months===null?"Indeterminado":payoffProjection.months+" meses"}</strong><small>Com parcelas cadastradas e extra mensal</small></article><article className="metric-card"><div className="metric-label">EXTRA MENSAL</div><strong>{money(payoffProjection.extra)}</strong><small>Premissa ajustável da simulação</small></article></div>
           <p className="form-hint">{payoffProjection.hasRates?"Taxas anuais foram informadas para todas as dívidas consideradas.":"Há dívidas sem taxa anual cadastrada; a simulação usa 0% para essas dívidas. A estratégia avalanche fica indisponível até que todas tenham taxa informada."} A projeção não é uma promessa do credor: não considera tarifas, multas, mudanças contratuais ou novas compras. Não registra pagamentos reais.</p>
         </div>
-      </section> : {activeView === "cashflow" ? <section className="transactions-module cashflow-module">
+      </section> : activeView === "cashflow" ? <section className="transactions-module cashflow-module">
         <div className="module-heading"><div><h2>Fluxo de caixa e previsão</h2><p>Visão consolidada dos próximos seis meses, a partir do mês selecionado.</p></div><button className="secondary-button" onClick={()=>void refreshCashflowData()} disabled={cashflowLoading}><RefreshCw size={15}/> Atualizar</button></div>
         {cashflowError&&<p className="notice error">{cashflowError}</p>}
         {cashflowLoading?<div className="dashboard-loading"><div className="spinner"/>Calculando receitas e compromissos...</div>:cashflowData&&cashflowMonths.length>0?<>
