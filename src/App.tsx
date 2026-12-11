@@ -71,7 +71,10 @@ export default function App() {
       if (mode === "signup") {
         const { data, error: authError } = await client.auth.signUp({
           email: email.trim(), password,
-          options: { data: { full_name: fullName.trim() } },
+          options: {
+            data: { full_name: fullName.trim() },
+            emailRedirectTo: window.location.origin,
+          },
         });
         if (authError) throw authError;
         if (!data.session) setMessage("Cadastro recebido. Confirme seu e-mail pelo link enviado para entrar no aplicativo.");
