@@ -43,7 +43,7 @@ export default function App() {
   const [debtPayments,setDebtPayments]=useState<DebtPayment[]>([]);
   const [showDebtForm,setShowDebtForm]=useState(false);
   const [editingDebtId,setEditingDebtId]=useState<string|null>(null);
-  const [debtType,setDebtType]=useState("agreement"); const [debtCreditor,setDebtCreditor]=useState(""); const [debtDescription,setDebtDescription]=useState(""); const [debtOriginal,setDebtOriginal]=useState(""); const [debtBalance,setDebtBalance]=useState(""); const [debtMonthly,setDebtMonthly]=useState(""); const [debtDueDay,setDebtDueDay]=useState(""); const [debtStartDate,setDebtStartDate]=useState(""); const [debtEndDate,setDebtEndDate]=useState(""); const [debtNotes,setDebtNotes]=useState("");
+  const [debtType,setDebtType]=useState("agreement"); const [debtCreditor,setDebtCreditor]=useState(""); const [debtDescription,setDebtDescription]=useState(""); const [debtOriginal,setDebtOriginal]=useState(""); const [debtBalanceInput,setDebtBalanceInput]=useState(""); const [debtMonthly,setDebtMonthly]=useState(""); const [debtDueDay,setDebtDueDay]=useState(""); const [debtStartDate,setDebtStartDate]=useState(""); const [debtEndDate,setDebtEndDate]=useState(""); const [debtNotes,setDebtNotes]=useState("");
   const [paymentDebtId,setPaymentDebtId]=useState<string|null>(null); const [debtPaymentTotal,setDebtPaymentTotal]=useState(""); const [debtPaymentInterest,setDebtPaymentInterest]=useState("0"); const [debtPaymentDate,setDebtPaymentDate]=useState(isoDate(new Date())); const [debtPaymentAccount,setDebtPaymentAccount]=useState(""); const [debtPaymentNotes,setDebtPaymentNotes]=useState("");
   const [invoices, setInvoices] = useState<Array<Invoice & { cardName: string; outstanding: number }>>([]);
   const [cards, setCards] = useState<Card[]>([]);
@@ -235,10 +235,10 @@ export default function App() {
     if(dr.error)throw dr.error;if(pr.error)throw pr.error;
     setDebts((dr.data??[]) as Debt[]);setDebtPayments((pr.data??[]) as DebtPayment[]);
   };
-  const resetDebtForm=()=>{setShowDebtForm(false);setEditingDebtId(null);setDebtType("agreement");setDebtCreditor("");setDebtDescription("");setDebtOriginal("");setDebtBalance("");setDebtMonthly("");setDebtDueDay("");setDebtStartDate("");setDebtEndDate("");setDebtNotes("");};
+  const resetDebtForm=()=>{setShowDebtForm(false);setEditingDebtId(null);setDebtType("agreement");setDebtCreditor("");setDebtDescription("");setDebtOriginal("");setDebtBalanceInput("");setDebtMonthly("");setDebtDueDay("");setDebtStartDate("");setDebtEndDate("");setDebtNotes("");};
   const editDebt=(d:Debt)=>{setEditingDebtId(d.id);setDebtType(d.debt_type);setDebtCreditor(d.creditor);setDebtDescription(d.description);setDebtOriginal(d.original_amount==null?"":String(d.original_amount));setDebtBalance(d.current_balance==null?"":String(d.current_balance));setDebtMonthly(d.monthly_amount==null?"":String(d.monthly_amount));setDebtDueDay(d.due_day==null?"":String(d.due_day));setDebtStartDate(d.start_date??"");setDebtEndDate(d.end_date??"");setDebtNotes(d.notes??"");setShowDebtForm(true);};
   const saveDebt=async(e:FormEvent)=>{e.preventDefault();if(!client||!family?.id)return;
-    const num=(v:string)=>v.trim()===""?null:Number(v.replace(",","."));const original=num(debtOriginal),balance=num(debtBalance),monthly=num(debtMonthly),day=debtDueDay?Number(debtDueDay):null;
+    const num=(v:string)=>v.trim()===""?null:Number(v.replace(",","."));const original=num(debtOriginal),balance=num(debtBalanceInput),monthly=num(debtMonthly),day=debtDueDay?Number(debtDueDay):null;
     if(!debtCreditor.trim()||!debtDescription.trim()||[original,balance,monthly].some(v=>v!==null&&(!Number.isFinite(v)||v<0))||(day!==null&&(!Number.isInteger(day)||day<1||day>31))){setError("Revise credor, descrição, valores e dia de vencimento.");return;}
     if(original!==null&&balance!==null&&balance>original){setError("O saldo atual não pode ser maior que o valor original.");return;}
     setBusy(true);setError("");setMessage("");
