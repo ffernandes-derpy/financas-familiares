@@ -45,6 +45,7 @@ export default function App() {
   const [activeView, setActiveView] = useState<"overview" | "transactions" | "accounts" | "categories">("overview");
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [editingSettingId, setEditingSettingId] = useState<string | null>(null);
+  const [showSettingForm, setShowSettingForm] = useState(false);
   const [settingName, setSettingName] = useState("");
   const [settingKind, setSettingKind] = useState<"income" | "expense">("expense");
   const [accountType, setAccountType] = useState("checking");
@@ -211,7 +212,7 @@ export default function App() {
     setBusy(false);
   };
 
-  const resetSettingForm = () => { setEditingSettingId(null); setSettingName(""); setSettingKind("expense"); setAccountType("checking"); setAccountInstitution(""); setAccountBalance("0"); };
+  const resetSettingForm = () => { setShowSettingForm(false); setEditingSettingId(null); setSettingName(""); setSettingKind("expense"); setAccountType("checking"); setAccountInstitution(""); setAccountBalance("0"); };
   const refreshSettings = async () => {
     if (!client || !family?.id) return;
     const [cats, accts] = await Promise.all([
@@ -244,8 +245,8 @@ export default function App() {
     else { await refreshSettings(); setMessage(editingSettingId?"Conta atualizada.":"Conta cadastrada."); resetSettingForm(); }
     setBusy(false);
   };
-  const editCategory = (item: Category) => { setEditingSettingId(item.id); setSettingName(item.name); setSettingKind(item.kind as "income"|"expense"); };
-  const editAccount = (item: Account) => { setEditingSettingId(item.id); setSettingName(item.name); setAccountType(item.account_type); setAccountInstitution(item.institution??""); setAccountBalance(String(item.opening_balance)); };
+  const editCategory = (item: Category) => { setShowSettingForm(true); setEditingSettingId(item.id); setSettingName(item.name); setSettingKind(item.kind as "income"|"expense"); };
+  const editAccount = (item: Account) => { setShowSettingForm(true); setEditingSettingId(item.id); setSettingName(item.name); setAccountType(item.account_type); setAccountInstitution(item.institution??""); setAccountBalance(String(item.opening_balance)); };
   const deleteCategory = async (id: string) => {
     if (!client || !family?.id || !window.confirm("Excluir esta categoria? Lançamentos já registrados não serão apagados.")) return;
     setBusy(true); setError(""); setMessage("");
@@ -312,9 +313,9 @@ export default function App() {
     <section className="dashboard-main"><header className="dashboard-topbar"><div><span className="eyebrow">PAINEL FINANCEIRO</span><h1>Visão geral</h1></div><div className="top-user"><div className="avatar">{(session.user.user_metadata?.full_name||session.user.email||"F").slice(0,1).toUpperCase()}</div><div><strong>{session.user.user_metadata?.full_name||"Membro da família"}</strong><span>{session.user.email}</span></div><button className="icon-button" title="Sair" onClick={()=>client.auth.signOut()}><LogOut size={17}/></button></div></header>
       <div className="dashboard-content"><div className="welcome-row"><div><h2>Olá, {(session.user.user_metadata?.full_name||"bem-vindo").split(" ")[0]} 👋</h2><p>Acompanhe a saúde financeira da família em um só lugar.</p></div><div className="month-select"><CalendarDays size={16}/><input aria-label="Mês de referência" type="month" value={selectedMonth.getFullYear()+"-"+String(selectedMonth.getMonth()+1).padStart(2,"0")} onChange={(e)=>{const parts=e.target.value.split("-").map(Number);if(parts[0]&&parts[1])setSelectedMonth(new Date(parts[0],parts[1]-1,1));}}/></div></div>
       {activeView === "accounts" || activeView === "categories" ? <section className="transactions-module">
-        <div className="module-heading"><div><h2>{activeView==="accounts"?"Contas bancárias":"Categorias"}</h2><p>{activeView==="accounts"?"Cadastre as contas e carteiras usadas pela família.":"Organize receitas e despesas por categorias."}</p></div><button className="primary-button module-add" onClick={resetSettingForm}><span>+</span> Novo {activeView==="accounts"?"cadastro":"categoria"}</button></div>
+        <div className="module-heading"><div><h2>{activeView==="accounts"?"Contas bancárias":"Categorias"}</h2><p>{activeView==="accounts"?"Cadastre as contas e carteiras usadas pela família.":"Organize receitas e despesas por categorias."}</p></div><button className="primary-button module-add" onClick={()=>{resetSettingForm();setShowSettingForm(true);}}><span>+</span> Novo {activeView==="accounts"?"cadastro":"categoria"}</button></div>
         {message && <p className="notice success">{message}</p>}{error && <p className="notice error">{error}</p>}
-        {(settingName || editingSettingId) && <form className="panel transaction-form" onSubmit={activeView==="accounts"?saveAccount:saveCategory}>
+        {showSettingForm && <form className="panel transaction-form" onSubmit={activeView==="accounts"?saveAccount:saveCategory}>
           <div className="panel-heading"><div><h3>{editingSettingId?"Editar":"Novo"} {activeView==="accounts"?"conta":"categoria"}</h3><p>Informações compartilhadas com os membros da família.</p></div><button type="button" className="icon-button" onClick={resetSettingForm} aria-label="Fechar">×</button></div>
           <div className="transaction-form-grid">
             <label>Nome<input value={settingName} onChange={e=>setSettingName(e.target.value)} required maxLength={80} placeholder={activeView==="accounts"?"Ex.: Conta corrente principal":"Ex.: Moradia, Salário..."}/></label>
