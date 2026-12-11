@@ -236,7 +236,7 @@ export default function App() {
     setDebts((dr.data??[]) as Debt[]);setDebtPayments((pr.data??[]) as DebtPayment[]);
   };
   const resetDebtForm=()=>{setShowDebtForm(false);setEditingDebtId(null);setDebtType("agreement");setDebtCreditor("");setDebtDescription("");setDebtOriginal("");setDebtBalanceInput("");setDebtMonthly("");setDebtDueDay("");setDebtStartDate("");setDebtEndDate("");setDebtNotes("");};
-  const editDebt=(d:Debt)=>{setEditingDebtId(d.id);setDebtType(d.debt_type);setDebtCreditor(d.creditor);setDebtDescription(d.description);setDebtOriginal(d.original_amount==null?"":String(d.original_amount));setDebtBalance(d.current_balance==null?"":String(d.current_balance));setDebtMonthly(d.monthly_amount==null?"":String(d.monthly_amount));setDebtDueDay(d.due_day==null?"":String(d.due_day));setDebtStartDate(d.start_date??"");setDebtEndDate(d.end_date??"");setDebtNotes(d.notes??"");setShowDebtForm(true);};
+  const editDebt=(d:Debt)=>{setEditingDebtId(d.id);setDebtType(d.debt_type);setDebtCreditor(d.creditor);setDebtDescription(d.description);setDebtOriginal(d.original_amount==null?"":String(d.original_amount));setDebtBalanceInput(d.current_balance==null?"":String(d.current_balance));setDebtMonthly(d.monthly_amount==null?"":String(d.monthly_amount));setDebtDueDay(d.due_day==null?"":String(d.due_day));setDebtStartDate(d.start_date??"");setDebtEndDate(d.end_date??"");setDebtNotes(d.notes??"");setShowDebtForm(true);};
   const saveDebt=async(e:FormEvent)=>{e.preventDefault();if(!client||!family?.id)return;
     const num=(v:string)=>v.trim()===""?null:Number(v.replace(",","."));const original=num(debtOriginal),balance=num(debtBalanceInput),monthly=num(debtMonthly),day=debtDueDay?Number(debtDueDay):null;
     if(!debtCreditor.trim()||!debtDescription.trim()||[original,balance,monthly].some(v=>v!==null&&(!Number.isFinite(v)||v<0))||(day!==null&&(!Number.isInteger(day)||day<1||day>31))){setError("Revise credor, descrição, valores e dia de vencimento.");return;}
@@ -390,7 +390,7 @@ export default function App() {
           <label>Credor / instituição<input value={debtCreditor} onChange={e=>setDebtCreditor(e.target.value)} required maxLength={120} placeholder="Ex.: Banco ou familiar"/></label>
           <label>Descrição<input value={debtDescription} onChange={e=>setDebtDescription(e.target.value)} required maxLength={160} placeholder="Ex.: Acordo cartão, consignado..."/></label>
           <label>Valor original (R$)<input type="number" min="0" step="0.01" value={debtOriginal} onChange={e=>setDebtOriginal(e.target.value)} placeholder="Opcional"/></label>
-          <label>Saldo devedor atual (R$)<input type="number" min="0" step="0.01" value={debtBalance} onChange={e=>setDebtBalance(e.target.value)} placeholder="Opcional"/></label>
+          <label>Saldo devedor atual (R$)<input type="number" min="0" step="0.01" value={debtBalanceInput} onChange={e=>setDebtBalanceInput(e.target.value)} placeholder="Opcional"/></label>
           <label>Parcela mensal (R$)<input type="number" min="0" step="0.01" value={debtMonthly} onChange={e=>setDebtMonthly(e.target.value)} placeholder="Opcional"/></label>
           <label>Dia de vencimento<input type="number" min="1" max="31" value={debtDueDay} onChange={e=>setDebtDueDay(e.target.value)} placeholder="1 a 31"/></label>
           <label>Data de início<input type="date" value={debtStartDate} onChange={e=>setDebtStartDate(e.target.value)}/></label>
