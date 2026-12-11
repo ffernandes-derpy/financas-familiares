@@ -8,7 +8,8 @@ type Membership = { family_id: string; role: "owner" | "member" };
 type Transaction = { id: string; kind: "income" | "expense" | "transfer"; description: string; amount: number | string; occurred_on: string; category_id: string | null };
 type Debt = { id: string; creditor: string; description: string; current_balance: number | string | null; monthly_amount: number | string | null; active: boolean };
 type Invoice = { id: string; credit_card_id: string; original_amount: number | string; due_on: string; reference_month: string };
-type Category = { id: string; name: string; kind: string };
+type Category = { id: string; name: string; kind: string; color?: string | null };
+type Account = { id: string; name: string; account_type: string; institution: string | null; opening_balance: number | string; active: boolean };
 type Card = { id: string; name: string; issuer: string | null };
 
 const money = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -41,7 +42,15 @@ export default function App() {
   const [invoices, setInvoices] = useState<Array<Invoice & { cardName: string; outstanding: number }>>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [selectedMonth, setSelectedMonth] = useState(() => monthStart(new Date()));
-  const [activeView, setActiveView] = useState<"overview" | "transactions">("overview");
+  const [activeView, setActiveView] = useState<"overview" | "transactions" | "accounts" | "categories">("overview");
+  const [accounts, setAccounts] = useState<Account[]>([]);
+  const [editingSettingId, setEditingSettingId] = useState<string | null>(null);
+  const [settingName, setSettingName] = useState("");
+  const [settingKind, setSettingKind] = useState<"income" | "expense">("expense");
+  const [accountType, setAccountType] = useState("checking");
+  const [accountInstitution, setAccountInstitution] = useState("");
+  const [accountBalance, setAccountBalance] = useState("0");
+  const [transactionAccount, setTransactionAccount] = useState("");
   const [showTransactionForm, setShowTransactionForm] = useState(false);
   const [editingTransactionId, setEditingTransactionId] = useState<string | null>(null);
   const [transactionKind, setTransactionKind] = useState<"income" | "expense">("expense");
@@ -93,7 +102,8 @@ export default function App() {
         client.from("debts").select("id,creditor,description,current_balance,monthly_amount,active").eq("family_id",family.id).eq("active",true),
         client.from("credit_card_invoices").select("id,credit_card_id,original_amount,due_on,reference_month").eq("family_id",family.id).order("due_on",{ascending:true}),
         client.from("categories").select("id,name,kind").eq("family_id",family.id),
-        client.from("credit_cards").select("id,name,issuer").eq("family_id",family.id)
+        client.from("credit_cards").select("id,name,issuer").eq("family_id",family.id),
+        client.from("accounts").select("id,name,account_type,institution,opening_balance,active").eq("family_id",family.id).order("name")
       ]);
       if (!alive) return;
       const failed = results.find((r) => r.error);
@@ -121,6 +131,7 @@ export default function App() {
       setDebts((results[1].data ?? []) as Debt[]);
       setInvoices(invoiceRows.map((i) => ({...i,cardName:cardMap.get(i.credit_card_id)??"Cartão",outstanding:Math.max(0,Number(i.original_amount)+(chargeMap.get(i.id)??0)-(paymentMap.get(i.id)??0))})).filter((i) => i.outstanding>0));
       setCategories((results[3].data ?? []) as Category[]);
+      setAccounts((results[5].data ?? []) as Account[]);
       setDashboardLoading(false);
     };
     void loadDashboard();
@@ -148,13 +159,13 @@ export default function App() {
   const resetTransactionForm = () => {
     setShowTransactionForm(false); setEditingTransactionId(null); setTransactionKind("expense");
     setTransactionDescription(""); setTransactionAmount(""); setTransactionDate(isoDate(new Date()));
-    setTransactionCategory(""); setTransactionNotes("");
+    setTransactionCategory(""); setTransactionNotes(""); setTransactionAccount("");
   };
   const openNewTransaction = () => { resetTransactionForm(); setShowTransactionForm(true); };
   const openEditTransaction = (t: Transaction & { notes?: string | null }) => {
     setEditingTransactionId(t.id); setTransactionKind(t.kind === "income" ? "income" : "expense");
     setTransactionDescription(t.description); setTransactionAmount(String(t.amount));
-    setTransactionDate(t.occurred_on); setTransactionCategory(t.category_id ?? "");
+    setTransactionDate(t.occurred_on); setTransactionCategory(t.category_id ?? ""); setTransactionAccount((t as any).account_id ?? "");
     setTransactionNotes(t.notes ?? ""); setShowTransactionForm(true);
   };
   const refreshTransactions = async () => {
@@ -178,7 +189,7 @@ export default function App() {
     setBusy(true); setError(""); setMessage("");
     const payload = {
       family_id: family.id, kind: transactionKind, description: transactionDescription.trim(),
-      amount, occurred_on: transactionDate, category_id: transactionCategory || null,
+      amount, occurred_on: transactionDate, category_id: transactionCategory || null, account_id: transactionAccount || null,
       notes: transactionNotes.trim() || null, created_by: session.user.id
     };
     const result = editingTransactionId
@@ -197,6 +208,59 @@ export default function App() {
     const { error: deleteError } = await client.from("transactions").delete().eq("id", id).eq("family_id", family.id);
     if (deleteError) setError(deleteError.message);
     else { try { await refreshTransactions(); setMessage("Lançamento excluído."); } catch (e) { setError(e instanceof Error ? e.message : "Não foi possível atualizar a lista."); } }
+    setBusy(false);
+  };
+
+  const resetSettingForm = () => { setEditingSettingId(null); setSettingName(""); setSettingKind("expense"); setAccountType("checking"); setAccountInstitution(""); setAccountBalance("0"); };
+  const refreshSettings = async () => {
+    if (!client || !family?.id) return;
+    const [cats, accts] = await Promise.all([
+      client.from("categories").select("id,name,kind,color").eq("family_id",family.id).order("name"),
+      client.from("accounts").select("id,name,account_type,institution,opening_balance,active").eq("family_id",family.id).order("name")
+    ]);
+    if (cats.error) throw cats.error; if (accts.error) throw accts.error;
+    setCategories((cats.data ?? []) as Category[]); setAccounts((accts.data ?? []) as Account[]);
+  };
+  const saveCategory = async (event: FormEvent) => {
+    event.preventDefault(); if (!client || !family?.id) return;
+    setBusy(true); setError(""); setMessage("");
+    const result = editingSettingId
+      ? await client.from("categories").update({name:settingName.trim(),kind:settingKind}).eq("id",editingSettingId).eq("family_id",family.id)
+      : await client.from("categories").insert({family_id:family.id,name:settingName.trim(),kind:settingKind});
+    if (result.error) setError(result.error.message);
+    else { await refreshSettings(); setMessage(editingSettingId?"Categoria atualizada.":"Categoria cadastrada."); resetSettingForm(); }
+    setBusy(false);
+  };
+  const saveAccount = async (event: FormEvent) => {
+    event.preventDefault(); if (!client || !family?.id) return;
+    const opening = Number(accountBalance.replace(",","."));
+    if (!Number.isFinite(opening)) { setError("Informe um saldo inicial válido."); return; }
+    setBusy(true); setError(""); setMessage("");
+    const payload = {name:settingName.trim(),account_type:accountType,institution:accountInstitution.trim()||null,opening_balance:opening};
+    const result = editingSettingId
+      ? await client.from("accounts").update(payload).eq("id",editingSettingId).eq("family_id",family.id)
+      : await client.from("accounts").insert({family_id:family.id,...payload});
+    if (result.error) setError(result.error.message);
+    else { await refreshSettings(); setMessage(editingSettingId?"Conta atualizada.":"Conta cadastrada."); resetSettingForm(); }
+    setBusy(false);
+  };
+  const editCategory = (item: Category) => { setEditingSettingId(item.id); setSettingName(item.name); setSettingKind(item.kind as "income"|"expense"); };
+  const editAccount = (item: Account) => { setEditingSettingId(item.id); setSettingName(item.name); setAccountType(item.account_type); setAccountInstitution(item.institution??""); setAccountBalance(String(item.opening_balance)); };
+  const deleteCategory = async (id: string) => {
+    if (!client || !family?.id || !window.confirm("Excluir esta categoria? Lançamentos já registrados não serão apagados.")) return;
+    setBusy(true); setError(""); setMessage("");
+    const {count,error:checkError}=await client.from("transactions").select("id",{count:"exact",head:true}).eq("family_id",family.id).eq("category_id",id);
+    if(checkError){setError(checkError.message);setBusy(false);return;}
+    if((count??0)>0){setError("Esta categoria já está vinculada a lançamentos. Edite o nome ou mantenha-a para preservar o histórico.");setBusy(false);return;}
+    const {error:deleteError}=await client.from("categories").delete().eq("id",id).eq("family_id",family.id);
+    if(deleteError)setError(deleteError.message);else{await refreshSettings();setMessage("Categoria excluída.");}
+    setBusy(false);
+  };
+  const toggleAccount = async (item: Account) => {
+    if(!client||!family?.id)return;
+    setBusy(true);setError("");setMessage("");
+    const {error:toggleError}=await client.from("accounts").update({active:!item.active}).eq("id",item.id).eq("family_id",family.id);
+    if(toggleError)setError(toggleError.message);else{await refreshSettings();setMessage(item.active?"Conta arquivada.":"Conta reativada.");}
     setBusy(false);
   };
 
