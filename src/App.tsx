@@ -15,6 +15,18 @@ type Account = { id: string; name: string; account_type: string; institution: st
 type Card = { id: string; name: string; issuer: string | null; credit_limit: number | string | null; closing_day: number | null; due_day: number | null; account_id: string | null; active: boolean };
 type RecurringBill = { id: string; description: string; amount: number | string; due_day: number | null; category_id: string | null; account_id: string | null; active: boolean; start_date: string; end_date: string | null; frequency: "monthly" | "quarterly" | "yearly"; notes: string | null };
 type RecurringOccurrence = { id: string; recurring_bill_id: string; due_on: string; amount: number | string; paid_on: string; notes: string | null };
+type CashflowSource = {
+  transactions: Array<{id:string;kind:"income"|"expense"|"transfer";description:string;amount:number|string;occurred_on:string}>;
+  debts: Array<{id:string;creditor:string;description:string;monthly_amount:number|string|null;due_day:number|null;start_date:string|null;end_date:string|null}>;
+  debtPayments: Array<{debt_id:string;amount:number|string;paid_on:string}>;
+  invoices: Array<{id:string;credit_card_id:string;original_amount:number|string;due_on:string}>;
+  cards: Array<{id:string;name:string}>;
+  charges: Array<{invoice_id:string;amount:number|string}>;
+  invoicePayments: Array<{invoice_id:string;amount:number|string}>;
+  bills: RecurringBill[];
+  occurrences: Array<{recurring_bill_id:string;due_on:string;amount:number|string}>;
+};
+type CashflowMonth = { month:Date; income:number; expenses:number; recurring:number; debts:number; invoices:number; projectedOutflow:number; result:number; details:Array<{id:string;title:string;dueOn:string;amount:number;kind:string}> };
 
 const money = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const dateBR = (v: string) => new Date(v + "T12:00:00").toLocaleDateString("pt-BR");
@@ -53,6 +65,9 @@ export default function App() {
   const [dashboardLoading, setDashboardLoading] = useState(false);
   const [dashboardError, setDashboardError] = useState("");
   const [transactions, setTransactions] = useState<Transaction[]>([]);
+  const [cashflowData,setCashflowData]=useState<CashflowSource|null>(null);
+  const [cashflowLoading,setCashflowLoading]=useState(false);
+  const [cashflowError,setCashflowError]=useState("");
   const [debts, setDebts] = useState<Debt[]>([]);
   const [debtPayments,setDebtPayments]=useState<DebtPayment[]>([]);
   const [showDebtForm,setShowDebtForm]=useState(false);
@@ -88,7 +103,7 @@ export default function App() {
   const [budgetAmount,setBudgetAmount]=useState("");
   const [budgetNotes,setBudgetNotes]=useState("");
   const [selectedMonth, setSelectedMonth] = useState(() => monthStart(new Date()));
-  const [activeView, setActiveView] = useState<"overview" | "transactions" | "accounts" | "categories" | "cards" | "debts" | "budget" | "recurring">("overview");
+  const [activeView, setActiveView] = useState<"overview" | "transactions" | "accounts" | "categories" | "cards" | "debts" | "budget" | "recurring" | "cashflow">("overview");
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [editingSettingId, setEditingSettingId] = useState<string | null>(null);
   const [showSettingForm, setShowSettingForm] = useState(false);
@@ -188,6 +203,52 @@ export default function App() {
     return () => { alive = false; };
   }, [client,family?.id,selectedMonth]);
 
+  const cashflowMonths=useMemo<CashflowMonth[]>(()=>{
+    if(!cashflowData)return [];
+    const invoiceChargeMap=new Map<string,number>(),invoicePaymentMap=new Map<string,number>();
+    cashflowData.charges.forEach(x=>invoiceChargeMap.set(x.invoice_id,(invoiceChargeMap.get(x.invoice_id)??0)+Number(x.amount)));
+    cashflowData.invoicePayments.forEach(x=>invoicePaymentMap.set(x.invoice_id,(invoicePaymentMap.get(x.invoice_id)??0)+Number(x.amount)));
+    const cardNames=new Map(cashflowData.cards.map(x=>[x.id,x.name]));
+    return Array.from({length:6},(_,index)=>{
+      const month=new Date(selectedMonth.getFullYear(),selectedMonth.getMonth()+index,1);
+      const start=isoDate(month),end=isoDate(new Date(month.getFullYear(),month.getMonth()+1,1));
+      const monthTransactions=cashflowData.transactions.filter(x=>x.occurred_on>=start&&x.occurred_on<end);
+      const income=monthTransactions.filter(x=>x.kind==="income").reduce((s,x)=>s+Number(x.amount),0);
+      const expenses=monthTransactions.filter(x=>x.kind==="expense").reduce((s,x)=>s+Number(x.amount),0);
+      const details:Array<{id:string;title:string;dueOn:string;amount:number;kind:string}>=[];
+      let recurring=0,debtsTotal=0,invoicesTotal=0;
+      for(const bill of cashflowData.bills){
+        const due=recurringDueDate(bill,month);
+        if(!due)continue;
+        if(cashflowData.occurrences.some(x=>x.recurring_bill_id===bill.id&&x.due_on===due))continue;
+        const amount=Number(bill.amount);recurring+=amount;
+        details.push({id:"bill-"+bill.id+"-"+due,title:bill.description,dueOn:due,amount,kind:"Conta recorrente"});
+      }
+      for(const debt of cashflowData.debts){
+        const amount=Number(debt.monthly_amount??0),day=debt.due_day;
+        if(amount<=0||!day)continue;
+        const due=isoDate(new Date(month.getFullYear(),month.getMonth(),Math.min(day,new Date(month.getFullYear(),month.getMonth()+1,0).getDate())));
+        if(debt.start_date&&due<debt.start_date)continue;
+        if(debt.end_date&&due>debt.end_date)continue;
+        const paid=cashflowData.debtPayments.filter(x=>x.debt_id===debt.id&&x.paid_on>=start&&x.paid_on<end).reduce((s,x)=>s+Number(x.amount),0);
+        const remaining=Math.max(0,amount-paid);
+        if(remaining<=0)continue;
+        debtsTotal+=remaining;
+        details.push({id:"debt-"+debt.id+"-"+due,title:debt.creditor+" · "+debt.description,dueOn:due,amount:remaining,kind:"Parcela de dívida"});
+      }
+      for(const invoice of cashflowData.invoices){
+        const dueMonth=invoice.due_on<start?start:invoice.due_on;
+        if(dueMonth<start||dueMonth>=end)continue;
+        const outstanding=Math.max(0,Number(invoice.original_amount)+(invoiceChargeMap.get(invoice.id)??0)-(invoicePaymentMap.get(invoice.id)??0));
+        if(outstanding<=0)continue;
+        invoicesTotal+=outstanding;
+        details.push({id:"invoice-"+invoice.id,title:cardNames.get(invoice.credit_card_id)??"Cartão de crédito",dueOn:invoice.due_on,amount:outstanding,kind:invoice.due_on<start?"Fatura em atraso":"Fatura de cartão"});
+      }
+      details.sort((a,b)=>a.dueOn.localeCompare(b.dueOn));
+      const projectedOutflow=recurring+debtsTotal+invoicesTotal;
+      return {month,income,expenses,recurring,debts:debtsTotal,invoices:invoicesTotal,projectedOutflow,result:income-expenses-projectedOutflow,details};
+    });
+  },[cashflowData,selectedMonth]);
   const monthTransactions = useMemo(() => transactions.filter((t) => t.occurred_on>=isoDate(selectedMonth) && t.occurred_on<isoDate(new Date(selectedMonth.getFullYear(),selectedMonth.getMonth()+1,1))),[transactions,selectedMonth]);
   const income = monthTransactions.filter((t)=>t.kind==="income").reduce((s,t)=>s+Number(t.amount),0);
   const expenses = monthTransactions.filter((t)=>t.kind==="expense").reduce((s,t)=>s+Number(t.amount),0);
@@ -261,6 +322,47 @@ export default function App() {
     setBusy(false);
   };
 
+  const refreshCashflowData=async()=>{
+    if(!client||!family?.id)return;
+    setCashflowLoading(true);setCashflowError("");
+    const from=isoDate(selectedMonth);
+    const until=isoDate(new Date(selectedMonth.getFullYear(),selectedMonth.getMonth()+6,1));
+    try{
+      const [tx,dr,dp,inv,card,bill,occ]=await Promise.all([
+        client.from("transactions").select("id,kind,description,amount,occurred_on").eq("family_id",family.id).gte("occurred_on",from).lt("occurred_on",until),
+        client.from("debts").select("id,creditor,description,monthly_amount,due_day,start_date,end_date").eq("family_id",family.id).eq("active",true),
+        client.from("debt_payments").select("debt_id,amount,paid_on").eq("family_id",family.id).gte("paid_on",from).lt("paid_on",until),
+        client.from("credit_card_invoices").select("id,credit_card_id,original_amount,due_on").eq("family_id",family.id).lt("due_on",until),
+        client.from("credit_cards").select("id,name").eq("family_id",family.id),
+        client.from("recurring_bills").select("id,description,amount,due_day,category_id,account_id,active,start_date,end_date,frequency,notes").eq("family_id",family.id).eq("active",true),
+        client.from("recurring_bill_occurrences").select("recurring_bill_id,due_on,amount").eq("family_id",family.id).gte("due_on",from).lt("due_on",until)
+      ]);
+      const failed=[tx,dr,dp,inv,card,bill,occ].find(x=>x.error);
+      if(failed?.error)throw failed.error;
+      const invoices=(inv.data??[]) as CashflowSource["invoices"];
+      const ids=invoices.map(x=>x.id);
+      let charges:CashflowSource["charges"]=[],invoicePayments:CashflowSource["invoicePayments"]=[];
+      if(ids.length){
+        const [cr,pr]=await Promise.all([
+          client.from("invoice_charges").select("invoice_id,amount").in("invoice_id",ids),
+          client.from("credit_card_invoice_payments").select("invoice_id,amount").in("invoice_id",ids)
+        ]);
+        if(cr.error)throw cr.error;if(pr.error)throw pr.error;
+        charges=(cr.data??[]) as CashflowSource["charges"];
+        invoicePayments=(pr.data??[]) as CashflowSource["invoicePayments"];
+      }
+      setCashflowData({
+        transactions:(tx.data??[]) as CashflowSource["transactions"],
+        debts:(dr.data??[]) as CashflowSource["debts"],
+        debtPayments:(dp.data??[]) as CashflowSource["debtPayments"],
+        invoices,cards:(card.data??[]) as CashflowSource["cards"],charges,invoicePayments,
+        bills:(bill.data??[]) as RecurringBill[],
+        occurrences:(occ.data??[]) as CashflowSource["occurrences"]
+      });
+    }catch(e){setCashflowError(e instanceof Error?e.message:"Não foi possível montar a previsão financeira.");}
+    finally{setCashflowLoading(false);}
+  };
+  useEffect(()=>{if(activeView==="cashflow")void refreshCashflowData();},[activeView,selectedMonth,family?.id]);
   const refreshRecurringData=async()=>{
     if(!client||!family?.id)return;
     const start=isoDate(selectedMonth);
@@ -492,10 +594,32 @@ export default function App() {
   if(!family)return <main className="auth-shell"><section className="workspace-card"><header className="workspace-header"><div className="brand-mark"><Wallet size={25}/></div><div className="workspace-user"><strong>{session.user.user_metadata?.full_name||session.user.email}</strong><span>{session.user.email}</span></div><button className="icon-button" title="Sair" onClick={()=>client.auth.signOut()}><LogOut size={18}/></button></header><span className="eyebrow">PRIMEIRO ACESSO</span><h1>Vamos configurar sua família.</h1><p className="muted">Crie o espaço compartilhado ou informe o código de convite recebido.</p><form onSubmit={createFamily} className="form-stack"><label>Nome da família<input value={familyName} onChange={e=>setFamilyName(e.target.value)} required maxLength={80}/></label><button className="primary-button" disabled={busy}>Criar espaço familiar<ArrowRight size={17}/></button></form><div className="invite-divider"><span>OU</span></div><h3>Já recebeu um convite?</h3><form onSubmit={acceptInvite} className="form-stack"><label>Código do convite<input value={acceptToken} onChange={e=>setAcceptToken(e.target.value)} required placeholder="Cole o código recebido"/></label><button className="secondary-button" disabled={busy}>Aceitar convite</button></form>{message&&<p className="notice success">{message}</p>}{error&&<p className="notice error">{error}</p>}</section></main>;
 
   return <main className="dashboard-shell">
-    <aside className="sidebar"><div className="sidebar-brand"><div className="brand-mark"><Wallet size={23}/></div><div><strong>Finanças</strong><span>DA FAMÍLIA</span></div></div><div className="sidebar-family"><span>ESPAÇO FAMILIAR</span><strong>{family.name}</strong><small><CheckCircle2 size={13}/> Compartilhado</small></div><nav className="side-nav"><div className={"nav-item "+(activeView==="overview"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("overview")}><Wallet size={17}/> Visão geral</div><div className={"nav-item "+(activeView==="transactions"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("transactions")}><ArrowDownLeft size={17}/> Receitas e despesas</div><div className={"nav-item "+(activeView==="accounts"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("accounts");resetSettingForm();}}><Wallet size={17}/> Contas bancárias</div><div className={"nav-item "+(activeView==="categories"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("categories");resetSettingForm();}}><ReceiptText size={17}/> Categorias</div><div className={"nav-item "+(activeView==="cards"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("cards");resetCardForm();setShowInvoiceForm(false);}}><CreditCard size={17}/> Cartões e faturas</div><div className={"nav-item "+(activeView==="debts"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("debts");resetDebtForm();setPaymentDebtId(null);void refreshDebtData().catch(e=>setError(e.message));}}><ReceiptText size={17}/> Dívidas e acordos</div><div className={"nav-item "+(activeView==="budget"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("budget");resetBudgetForm();void refreshBudgetData().catch(e=>setError(e.message));}}><PiggyBank size={17}/> Orçamento familiar</div><div className={"nav-item "+(activeView==="recurring"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("recurring");resetRecurringForm();}}><CalendarDays size={17}/> Contas recorrentes</div></nav><div className="sidebar-bottom"><div className="privacy-note"><ShieldCheck size={16}/><span>Seus dados são privados e visíveis apenas aos membros da família.</span></div><button className="logout-button" onClick={()=>client.auth.signOut()}><LogOut size={16}/> Sair da conta</button></div></aside>
-    <section className="dashboard-main"><header className="dashboard-topbar"><div><span className="eyebrow">PAINEL FINANCEIRO</span><h1>{activeView==="recurring"?"Contas recorrentes":activeView==="budget"?"Orçamento familiar":activeView==="cards"?"Cartões e faturas":activeView==="debts"?"Dívidas e acordos":activeView==="transactions"?"Receitas e despesas":activeView==="accounts"?"Contas bancárias":activeView==="categories"?"Categorias":"Visão geral"}</h1></div><div className="top-user"><div className="avatar">{(session.user.user_metadata?.full_name||session.user.email||"F").slice(0,1).toUpperCase()}</div><div><strong>{session.user.user_metadata?.full_name||"Membro da família"}</strong><span>{session.user.email}</span></div><button className="icon-button" title="Sair" onClick={()=>client.auth.signOut()}><LogOut size={17}/></button></div></header>
+    <aside className="sidebar"><div className="sidebar-brand"><div className="brand-mark"><Wallet size={23}/></div><div><strong>Finanças</strong><span>DA FAMÍLIA</span></div></div><div className="sidebar-family"><span>ESPAÇO FAMILIAR</span><strong>{family.name}</strong><small><CheckCircle2 size={13}/> Compartilhado</small></div><nav className="side-nav"><div className={"nav-item "+(activeView==="overview"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("overview")}><Wallet size={17}/> Visão geral</div><div className={"nav-item "+(activeView==="transactions"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("transactions")}><ArrowDownLeft size={17}/> Receitas e despesas</div><div className={"nav-item "+(activeView==="accounts"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("accounts");resetSettingForm();}}><Wallet size={17}/> Contas bancárias</div><div className={"nav-item "+(activeView==="categories"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("categories");resetSettingForm();}}><ReceiptText size={17}/> Categorias</div><div className={"nav-item "+(activeView==="cards"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("cards");resetCardForm();setShowInvoiceForm(false);}}><CreditCard size={17}/> Cartões e faturas</div><div className={"nav-item "+(activeView==="debts"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("debts");resetDebtForm();setPaymentDebtId(null);void refreshDebtData().catch(e=>setError(e.message));}}><ReceiptText size={17}/> Dívidas e acordos</div><div className={"nav-item "+(activeView==="budget"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("budget");resetBudgetForm();void refreshBudgetData().catch(e=>setError(e.message));}}><PiggyBank size={17}/> Orçamento familiar</div><div className={"nav-item "+(activeView==="recurring"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("recurring");resetRecurringForm();}}><CalendarDays size={17}/> Contas recorrentes</div><div className={"nav-item "+(activeView==="cashflow"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("cashflow");void refreshCashflowData();}}><TrendingUp size={17}/> Fluxo de caixa</div></nav><div className="sidebar-bottom"><div className="privacy-note"><ShieldCheck size={16}/><span>Seus dados são privados e visíveis apenas aos membros da família.</span></div><button className="logout-button" onClick={()=>client.auth.signOut()}><LogOut size={16}/> Sair da conta</button></div></aside>
+    <section className="dashboard-main"><header className="dashboard-topbar"><div><span className="eyebrow">PAINEL FINANCEIRO</span><h1>{activeView==="cashflow"?"Fluxo de caixa":activeView==="recurring"?"Contas recorrentes":activeView==="budget"?"Orçamento familiar":activeView==="cards"?"Cartões e faturas":activeView==="debts"?"Dívidas e acordos":activeView==="transactions"?"Receitas e despesas":activeView==="accounts"?"Contas bancárias":activeView==="categories"?"Categorias":"Visão geral"}</h1></div><div className="top-user"><div className="avatar">{(session.user.user_metadata?.full_name||session.user.email||"F").slice(0,1).toUpperCase()}</div><div><strong>{session.user.user_metadata?.full_name||"Membro da família"}</strong><span>{session.user.email}</span></div><button className="icon-button" title="Sair" onClick={()=>client.auth.signOut()}><LogOut size={17}/></button></div></header>
       <div className="dashboard-content"><div className="welcome-row"><div><h2>Olá, {(session.user.user_metadata?.full_name||"bem-vindo").split(" ")[0]} 👋</h2><p>Acompanhe a saúde financeira da família em um só lugar.</p></div><div className="month-select"><CalendarDays size={16}/><input aria-label="Mês de referência" type="month" value={selectedMonth.getFullYear()+"-"+String(selectedMonth.getMonth()+1).padStart(2,"0")} onChange={(e)=>{const parts=e.target.value.split("-").map(Number);if(parts[0]&&parts[1])setSelectedMonth(new Date(parts[0],parts[1]-1,1));}}/></div></div>
-      {activeView === "recurring" ? <section className="transactions-module">
+      {activeView === "cashflow" ? <section className="transactions-module cashflow-module">
+        <div className="module-heading"><div><h2>Fluxo de caixa e previsão</h2><p>Visão consolidada dos próximos seis meses, a partir do mês selecionado.</p></div><button className="secondary-button" onClick={()=>void refreshCashflowData()} disabled={cashflowLoading}><RefreshCw size={15}/> Atualizar</button></div>
+        {cashflowError&&<p className="notice error">{cashflowError}</p>}
+        {cashflowLoading?<div className="dashboard-loading"><div className="spinner"/>Calculando receitas e compromissos...</div>:cashflowData&&cashflowMonths.length>0?<>
+          <div className="metric-grid cashflow-metrics">
+            <article className="metric-card"><div className="metric-label">RECEITAS REGISTRADAS</div><strong className="positive-text">{money(cashflowMonths[0].income)}</strong><small>{monthLabel(selectedMonth)}</small></article>
+            <article className="metric-card"><div className="metric-label">DESPESAS REGISTRADAS</div><strong className="negative-text">{money(cashflowMonths[0].expenses)}</strong><small>Movimentações já lançadas</small></article>
+            <article className="metric-card"><div className="metric-label">COMPROMISSOS A VENCER</div><strong>{money(cashflowMonths[0].projectedOutflow)}</strong><small>Contas, dívidas e faturas em aberto</small></article>
+            <article className="metric-card"><div className="metric-label">RESULTADO PROJETADO</div><strong className={cashflowMonths[0].result>=0?"positive-text":"negative-text"}>{money(cashflowMonths[0].result)}</strong><small>Receitas − despesas − compromissos</small></article>
+          </div>
+          <div className="panel cashflow-chart-panel"><div className="panel-heading"><div><h3>Projeção dos próximos seis meses</h3><p>Receitas registradas versus saídas realizadas e compromissos ainda em aberto.</p></div></div>
+            <div className="cashflow-chart">{cashflowMonths.map((m,i)=>{const out=m.expenses+m.projectedOutflow;const max=Math.max(1,...cashflowMonths.flatMap(x=>[x.income,x.expenses+x.projectedOutflow]));return <div className="cashflow-chart-column" key={isoDate(m.month)}><div className="cashflow-bars"><div className="cashflow-bar-group"><div className="cashflow-bar income" style={{height:(m.income/max*100)+"%"}} title={"Receitas registradas: "+money(m.income)}/><div className="cashflow-bar outflow" style={{height:(out/max*100)+"%"}} title={"Saídas + compromissos: "+money(out)}/></div></div><strong>{m.month.toLocaleDateString("pt-BR",{month:"short"}).replace(".","")}</strong><small className={m.result>=0?"positive-text":"negative-text"}>{money(m.result)}</small></div>})}</div>
+            <div className="cashflow-legend"><span><i className="cashflow-income-dot"/> Receitas registradas</span><span><i className="cashflow-outflow-dot"/> Despesas + compromissos</span></div>
+          </div>
+          <div className="panel module-list"><div className="panel-heading"><div><h3>Detalhamento mensal</h3><p>Valores previstos não são lançamentos contábeis; só entram nas movimentações quando registrados como pagos.</p></div></div>
+            {cashflowMonths.map(m=><div className="cashflow-month" key={isoDate(m.month)}><div className="cashflow-month-heading"><strong>{monthLabel(m.month)}</strong><span className={m.result>=0?"positive-text":"negative-text"}>Resultado: {money(m.result)}</span></div>
+              <div className="cashflow-breakdown"><div><span>Receitas</span><b className="positive-text">{money(m.income)}</b></div><div><span>Despesas lançadas</span><b className="negative-text">{money(m.expenses)}</b></div><div><span>Contas recorrentes pendentes</span><b>{money(m.recurring)}</b></div><div><span>Parcelas de dívidas pendentes</span><b>{money(m.debts)}</b></div><div><span>Faturas de cartão em aberto</span><b>{money(m.invoices)}</b></div><div className="cashflow-total"><span>Total de compromissos</span><b>{money(m.projectedOutflow)}</b></div></div>
+              {m.details.length>0?<div className="cashflow-detail-list">{m.details.map(d=><div key={d.id}><span>{d.title}<small>{d.kind} · vencimento {dateBR(d.dueOn)}</small></span><b>{money(d.amount)}</b></div>)}</div>:<p className="empty-inline">Nenhum compromisso futuro cadastrado para este mês.</p>}
+            </div>)}
+          </div>
+        </>:<div className="empty-state"><strong>Sem dados suficientes para projetar</strong><p>Cadastre receitas, despesas, dívidas, faturas e contas recorrentes para preencher esta visão.</p></div>}
+        <p className="form-hint">Importante: receitas futuras só são consideradas quando cadastradas com data futura. O saldo inicial das contas não é somado, pois não há uma data de referência de saldo conciliado. Valores projetados não substituem a conferência dos extratos.</p>
+      </section> : activeView === "recurring" ? <section className="transactions-module">
         <div className="module-heading"><div><h2>Contas recorrentes</h2><p>Organize despesas fixas, vencimentos e pagamentos do mês selecionado.</p></div><button className="primary-button module-add" onClick={()=>{resetRecurringForm();setShowRecurringForm(true);}}><span>+</span> Nova conta recorrente</button></div>
         {message&&<p className="notice success">{message}</p>}{error&&<p className="notice error">{error}</p>}
         <div className="metric-grid budget-metrics">
