@@ -13,12 +13,25 @@ type Category = { id: string; name: string; kind: string; color?: string | null 
 type MonthlyBudget = { id: string; category_id: string | null; reference_month: string; planned_amount: number | string; notes: string | null };
 type Account = { id: string; name: string; account_type: string; institution: string | null; opening_balance: number | string; active: boolean };
 type Card = { id: string; name: string; issuer: string | null; credit_limit: number | string | null; closing_day: number | null; due_day: number | null; account_id: string | null; active: boolean };
+type RecurringBill = { id: string; description: string; amount: number | string; due_day: number | null; category_id: string | null; account_id: string | null; active: boolean; start_date: string; end_date: string | null; frequency: "monthly" | "quarterly" | "yearly"; notes: string | null };
+type RecurringOccurrence = { id: string; recurring_bill_id: string; due_on: string; amount: number | string; paid_on: string; notes: string | null };
 
 const money = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const dateBR = (v: string) => new Date(v + "T12:00:00").toLocaleDateString("pt-BR");
 const monthLabel = (v: Date) => v.toLocaleDateString("pt-BR", { month: "long", year: "numeric" });
 const monthStart = (v: Date) => new Date(v.getFullYear(), v.getMonth(), 1);
 const isoDate = (v: Date) => v.getFullYear() + "-" + String(v.getMonth()+1).padStart(2,"0") + "-" + String(v.getDate()).padStart(2,"0");
+const recurringDueDate = (bill: RecurringBill, month: Date): string | null => {
+  const start = new Date(bill.start_date + "T12:00:00");
+  const delta = (month.getFullYear()-start.getFullYear())*12 + month.getMonth()-start.getMonth();
+  const interval = bill.frequency === "quarterly" ? 3 : bill.frequency === "yearly" ? 12 : 1;
+  if (delta < 0 || delta % interval !== 0) return null;
+  const day = bill.due_day ?? start.getDate();
+  const due = new Date(month.getFullYear(),month.getMonth(),Math.min(day,new Date(month.getFullYear(),month.getMonth()+1,0).getDate()));
+  const value = isoDate(due);
+  if (value < bill.start_date || (bill.end_date && value > bill.end_date)) return null;
+  return value;
+};
 
 export default function App() {
   const client = supabase;
@@ -56,13 +69,26 @@ export default function App() {
   const [chargeInvoiceId,setChargeInvoiceId]=useState<string|null>(null); const [chargeType,setChargeType]=useState("interest"); const [chargeDescription,setChargeDescription]=useState(""); const [chargeAmount,setChargeAmount]=useState(""); const [chargeDate,setChargeDate]=useState(isoDate(new Date()));
   const [categories, setCategories] = useState<Category[]>([]);
   const [budgets,setBudgets]=useState<MonthlyBudget[]>([]);
+  const [recurringBills,setRecurringBills]=useState<RecurringBill[]>([]);
+  const [recurringOccurrences,setRecurringOccurrences]=useState<RecurringOccurrence[]>([]);
+  const [showRecurringForm,setShowRecurringForm]=useState(false);
+  const [editingRecurringId,setEditingRecurringId]=useState<string|null>(null);
+  const [recurringDescription,setRecurringDescription]=useState("");
+  const [recurringAmount,setRecurringAmount]=useState("");
+  const [recurringDueDay,setRecurringDueDay]=useState("5");
+  const [recurringCategory,setRecurringCategory]=useState("");
+  const [recurringAccount,setRecurringAccount]=useState("");
+  const [recurringFrequency,setRecurringFrequency]=useState<"monthly"|"quarterly"|"yearly">("monthly");
+  const [recurringStartDate,setRecurringStartDate]=useState(isoDate(new Date()));
+  const [recurringEndDate,setRecurringEndDate]=useState("");
+  const [recurringNotes,setRecurringNotes]=useState("");
   const [showBudgetForm,setShowBudgetForm]=useState(false);
   const [editingBudgetId,setEditingBudgetId]=useState<string|null>(null);
   const [budgetCategory,setBudgetCategory]=useState("");
   const [budgetAmount,setBudgetAmount]=useState("");
   const [budgetNotes,setBudgetNotes]=useState("");
   const [selectedMonth, setSelectedMonth] = useState(() => monthStart(new Date()));
-  const [activeView, setActiveView] = useState<"overview" | "transactions" | "accounts" | "categories" | "cards" | "debts" | "budget">("overview");
+  const [activeView, setActiveView] = useState<"overview" | "transactions" | "accounts" | "categories" | "cards" | "debts" | "budget" | "recurring">("overview");
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [editingSettingId, setEditingSettingId] = useState<string | null>(null);
   const [showSettingForm, setShowSettingForm] = useState(false);
@@ -235,6 +261,56 @@ export default function App() {
     setBusy(false);
   };
 
+  const refreshRecurringData=async()=>{
+    if(!client||!family?.id)return;
+    const start=isoDate(selectedMonth);
+    const end=isoDate(new Date(selectedMonth.getFullYear(),selectedMonth.getMonth()+1,1));
+    const [billsResult,occurrencesResult]=await Promise.all([
+      client.from("recurring_bills").select("id,description,amount,due_day,category_id,account_id,active,start_date,end_date,frequency,notes").eq("family_id",family.id).order("active",{ascending:false}).order("description"),
+      client.from("recurring_bill_occurrences").select("id,recurring_bill_id,due_on,amount,paid_on,notes").eq("family_id",family.id).gte("due_on",start).lt("due_on",end)
+    ]);
+    if(billsResult.error)throw billsResult.error;if(occurrencesResult.error)throw occurrencesResult.error;
+    setRecurringBills((billsResult.data??[]) as RecurringBill[]);
+    setRecurringOccurrences((occurrencesResult.data??[]) as RecurringOccurrence[]);
+  };
+  useEffect(()=>{if(activeView==="recurring")void refreshRecurringData().catch(e=>setError(e.message));},[activeView,selectedMonth,family?.id]);
+  const resetRecurringForm=()=>{setShowRecurringForm(false);setEditingRecurringId(null);setRecurringDescription("");setRecurringAmount("");setRecurringDueDay("5");setRecurringCategory("");setRecurringAccount("");setRecurringFrequency("monthly");setRecurringStartDate(isoDate(new Date()));setRecurringEndDate("");setRecurringNotes("");};
+  const editRecurringBill=(b:RecurringBill)=>{setEditingRecurringId(b.id);setRecurringDescription(b.description);setRecurringAmount(String(b.amount));setRecurringDueDay(b.due_day==null?"":String(b.due_day));setRecurringCategory(b.category_id??"");setRecurringAccount(b.account_id??"");setRecurringFrequency(b.frequency);setRecurringStartDate(b.start_date);setRecurringEndDate(b.end_date??"");setRecurringNotes(b.notes??"");setShowRecurringForm(true);};
+  const saveRecurringBill=async(e:FormEvent)=>{
+    e.preventDefault();if(!client||!family?.id)return;
+    const amount=Number(recurringAmount.replace(",",".")),day=Number(recurringDueDay);
+    if(!recurringDescription.trim()||!Number.isFinite(amount)||amount<=0||!Number.isInteger(day)||day<1||day>31||!recurringStartDate||(recurringEndDate&&recurringEndDate<recurringStartDate)){setError("Revise descrição, valor, vencimento e período da recorrência.");return;}
+    const category=categories.find(c=>c.id===recurringCategory&&c.kind==="expense");
+    if(recurringCategory&&!category){setError("Selecione uma categoria de despesa válida.");return;}
+    setBusy(true);setError("");setMessage("");
+    const payload={description:recurringDescription.trim(),amount,due_day:day,category_id:category?.id??null,account_id:recurringAccount||null,frequency:recurringFrequency,start_date:recurringStartDate,end_date:recurringEndDate||null,notes:recurringNotes.trim()||null};
+    const result=editingRecurringId?await client.from("recurring_bills").update(payload).eq("id",editingRecurringId).eq("family_id",family.id):await client.from("recurring_bills").insert({family_id:family.id,...payload});
+    if(result.error)setError(result.error.message);else{await refreshRecurringData();resetRecurringForm();setMessage(editingRecurringId?"Conta recorrente atualizada.":"Conta recorrente cadastrada.");}
+    setBusy(false);
+  };
+  const toggleRecurringBill=async(b:RecurringBill)=>{
+    if(!client||!family?.id)return;setBusy(true);setError("");setMessage("");
+    const r=await client.from("recurring_bills").update({active:!b.active}).eq("id",b.id).eq("family_id",family.id);
+    if(r.error)setError(r.error.message);else{await refreshRecurringData();setMessage(b.active?"Conta recorrente arquivada.":"Conta recorrente reativada.");}
+    setBusy(false);
+  };
+  const markRecurringPaid=async(b:RecurringBill,dueOn:string)=>{
+    if(!client||!family?.id)return;
+    if(recurringOccurrences.some(o=>o.recurring_bill_id===b.id&&o.due_on===dueOn)){setError("Este compromisso já está marcado como pago.");return;}
+    const paidOn=isoDate(new Date());
+    setBusy(true);setError("");setMessage("");
+    const tx=await client.from("transactions").insert({family_id:family.id,account_id:b.account_id,category_id:b.category_id,kind:"expense",description:b.description,amount:Number(b.amount),occurred_on:paidOn,competence_month:isoDate(selectedMonth),notes:"Pagamento de conta recorrente · vencimento "+dueOn,created_by:session.user.id}).select("id").single();
+    if(tx.error){setError(tx.error.message);setBusy(false);return;}
+    const occurrence=await client.from("recurring_bill_occurrences").insert({family_id:family.id,recurring_bill_id:b.id,due_on:dueOn,amount:Number(b.amount),paid_on:paidOn});
+    if(occurrence.error){
+      const rollback=await client.from("transactions").delete().eq("id",tx.data.id).eq("family_id",family.id);
+      setError(rollback.error?"Não foi possível concluir o registro nem desfazer o lançamento criado. Confira as movimentações. "+occurrence.error.message:occurrence.error.message);
+      setBusy(false);return;
+    }
+    await Promise.all([refreshRecurringData(),refreshTransactions()]);
+    setMessage("Pagamento registrado e despesa lançada nas movimentações.");
+    setBusy(false);
+  };
   const refreshBudgetData=async()=>{
     if(!client||!family?.id)return;
     const {data,error}=await client.from("monthly_budgets").select("id,category_id,reference_month,planned_amount,notes").eq("family_id",family.id).eq("reference_month",isoDate(selectedMonth)).order("created_at");
@@ -416,10 +492,39 @@ export default function App() {
   if(!family)return <main className="auth-shell"><section className="workspace-card"><header className="workspace-header"><div className="brand-mark"><Wallet size={25}/></div><div className="workspace-user"><strong>{session.user.user_metadata?.full_name||session.user.email}</strong><span>{session.user.email}</span></div><button className="icon-button" title="Sair" onClick={()=>client.auth.signOut()}><LogOut size={18}/></button></header><span className="eyebrow">PRIMEIRO ACESSO</span><h1>Vamos configurar sua família.</h1><p className="muted">Crie o espaço compartilhado ou informe o código de convite recebido.</p><form onSubmit={createFamily} className="form-stack"><label>Nome da família<input value={familyName} onChange={e=>setFamilyName(e.target.value)} required maxLength={80}/></label><button className="primary-button" disabled={busy}>Criar espaço familiar<ArrowRight size={17}/></button></form><div className="invite-divider"><span>OU</span></div><h3>Já recebeu um convite?</h3><form onSubmit={acceptInvite} className="form-stack"><label>Código do convite<input value={acceptToken} onChange={e=>setAcceptToken(e.target.value)} required placeholder="Cole o código recebido"/></label><button className="secondary-button" disabled={busy}>Aceitar convite</button></form>{message&&<p className="notice success">{message}</p>}{error&&<p className="notice error">{error}</p>}</section></main>;
 
   return <main className="dashboard-shell">
-    <aside className="sidebar"><div className="sidebar-brand"><div className="brand-mark"><Wallet size={23}/></div><div><strong>Finanças</strong><span>DA FAMÍLIA</span></div></div><div className="sidebar-family"><span>ESPAÇO FAMILIAR</span><strong>{family.name}</strong><small><CheckCircle2 size={13}/> Compartilhado</small></div><nav className="side-nav"><div className={"nav-item "+(activeView==="overview"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("overview")}><Wallet size={17}/> Visão geral</div><div className={"nav-item "+(activeView==="transactions"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("transactions")}><ArrowDownLeft size={17}/> Receitas e despesas</div><div className={"nav-item "+(activeView==="accounts"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("accounts");resetSettingForm();}}><Wallet size={17}/> Contas bancárias</div><div className={"nav-item "+(activeView==="categories"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("categories");resetSettingForm();}}><ReceiptText size={17}/> Categorias</div><div className={"nav-item "+(activeView==="cards"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("cards");resetCardForm();setShowInvoiceForm(false);}}><CreditCard size={17}/> Cartões e faturas</div><div className={"nav-item "+(activeView==="debts"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("debts");resetDebtForm();setPaymentDebtId(null);void refreshDebtData().catch(e=>setError(e.message));}}><ReceiptText size={17}/> Dívidas e acordos</div><div className={"nav-item "+(activeView==="budget"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("budget");resetBudgetForm();void refreshBudgetData().catch(e=>setError(e.message));}}><PiggyBank size={17}/> Orçamento familiar</div></nav><div className="sidebar-bottom"><div className="privacy-note"><ShieldCheck size={16}/><span>Seus dados são privados e visíveis apenas aos membros da família.</span></div><button className="logout-button" onClick={()=>client.auth.signOut()}><LogOut size={16}/> Sair da conta</button></div></aside>
-    <section className="dashboard-main"><header className="dashboard-topbar"><div><span className="eyebrow">PAINEL FINANCEIRO</span><h1>{activeView==="budget"?"Orçamento familiar":activeView==="cards"?"Cartões e faturas":activeView==="debts"?"Dívidas e acordos":activeView==="transactions"?"Receitas e despesas":activeView==="accounts"?"Contas bancárias":activeView==="categories"?"Categorias":"Visão geral"}</h1></div><div className="top-user"><div className="avatar">{(session.user.user_metadata?.full_name||session.user.email||"F").slice(0,1).toUpperCase()}</div><div><strong>{session.user.user_metadata?.full_name||"Membro da família"}</strong><span>{session.user.email}</span></div><button className="icon-button" title="Sair" onClick={()=>client.auth.signOut()}><LogOut size={17}/></button></div></header>
+    <aside className="sidebar"><div className="sidebar-brand"><div className="brand-mark"><Wallet size={23}/></div><div><strong>Finanças</strong><span>DA FAMÍLIA</span></div></div><div className="sidebar-family"><span>ESPAÇO FAMILIAR</span><strong>{family.name}</strong><small><CheckCircle2 size={13}/> Compartilhado</small></div><nav className="side-nav"><div className={"nav-item "+(activeView==="overview"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("overview")}><Wallet size={17}/> Visão geral</div><div className={"nav-item "+(activeView==="transactions"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("transactions")}><ArrowDownLeft size={17}/> Receitas e despesas</div><div className={"nav-item "+(activeView==="accounts"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("accounts");resetSettingForm();}}><Wallet size={17}/> Contas bancárias</div><div className={"nav-item "+(activeView==="categories"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("categories");resetSettingForm();}}><ReceiptText size={17}/> Categorias</div><div className={"nav-item "+(activeView==="cards"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("cards");resetCardForm();setShowInvoiceForm(false);}}><CreditCard size={17}/> Cartões e faturas</div><div className={"nav-item "+(activeView==="debts"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("debts");resetDebtForm();setPaymentDebtId(null);void refreshDebtData().catch(e=>setError(e.message));}}><ReceiptText size={17}/> Dívidas e acordos</div><div className={"nav-item "+(activeView==="budget"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("budget");resetBudgetForm();void refreshBudgetData().catch(e=>setError(e.message));}}><PiggyBank size={17}/> Orçamento familiar</div><div className={"nav-item "+(activeView==="recurring"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("recurring");resetRecurringForm();}}><CalendarDays size={17}/> Contas recorrentes</div></nav><div className="sidebar-bottom"><div className="privacy-note"><ShieldCheck size={16}/><span>Seus dados são privados e visíveis apenas aos membros da família.</span></div><button className="logout-button" onClick={()=>client.auth.signOut()}><LogOut size={16}/> Sair da conta</button></div></aside>
+    <section className="dashboard-main"><header className="dashboard-topbar"><div><span className="eyebrow">PAINEL FINANCEIRO</span><h1>{activeView==="recurring"?"Contas recorrentes":activeView==="budget"?"Orçamento familiar":activeView==="cards"?"Cartões e faturas":activeView==="debts"?"Dívidas e acordos":activeView==="transactions"?"Receitas e despesas":activeView==="accounts"?"Contas bancárias":activeView==="categories"?"Categorias":"Visão geral"}</h1></div><div className="top-user"><div className="avatar">{(session.user.user_metadata?.full_name||session.user.email||"F").slice(0,1).toUpperCase()}</div><div><strong>{session.user.user_metadata?.full_name||"Membro da família"}</strong><span>{session.user.email}</span></div><button className="icon-button" title="Sair" onClick={()=>client.auth.signOut()}><LogOut size={17}/></button></div></header>
       <div className="dashboard-content"><div className="welcome-row"><div><h2>Olá, {(session.user.user_metadata?.full_name||"bem-vindo").split(" ")[0]} 👋</h2><p>Acompanhe a saúde financeira da família em um só lugar.</p></div><div className="month-select"><CalendarDays size={16}/><input aria-label="Mês de referência" type="month" value={selectedMonth.getFullYear()+"-"+String(selectedMonth.getMonth()+1).padStart(2,"0")} onChange={(e)=>{const parts=e.target.value.split("-").map(Number);if(parts[0]&&parts[1])setSelectedMonth(new Date(parts[0],parts[1]-1,1));}}/></div></div>
-      {activeView === "budget" ? <section className="transactions-module">
+      {activeView === "recurring" ? <section className="transactions-module">
+        <div className="module-heading"><div><h2>Contas recorrentes</h2><p>Organize despesas fixas, vencimentos e pagamentos do mês selecionado.</p></div><button className="primary-button module-add" onClick={()=>{resetRecurringForm();setShowRecurringForm(true);}}><span>+</span> Nova conta recorrente</button></div>
+        {message&&<p className="notice success">{message}</p>}{error&&<p className="notice error">{error}</p>}
+        <div className="metric-grid budget-metrics">
+          <article className="metric-card"><div className="metric-label">PREVISTO NO MÊS</div><strong>{money(recurringBills.filter(b=>b.active).reduce((s,b)=>s+(recurringDueDate(b,selectedMonth)?Number(b.amount):0),0))}</strong><small>{monthLabel(selectedMonth)}</small></article>
+          <article className="metric-card"><div className="metric-label">PAGO</div><strong className="positive-text">{money(recurringOccurrences.reduce((s,o)=>s+Number(o.amount),0))}</strong><small>{recurringOccurrences.length} compromisso(s) pagos</small></article>
+          <article className="metric-card"><div className="metric-label">PENDENTE</div><strong className="negative-text">{money(recurringBills.filter(b=>b.active).reduce((s,b)=>{const due=recurringDueDate(b,selectedMonth);return s+(due&&!recurringOccurrences.some(o=>o.recurring_bill_id===b.id&&o.due_on===due)?Number(b.amount):0);},0))}</strong><small>Contas ainda não pagas</small></article>
+        </div>
+        {showRecurringForm&&<form className="panel transaction-form" onSubmit={saveRecurringBill}>
+          <div className="panel-heading"><div><h3>{editingRecurringId?"Editar conta recorrente":"Cadastrar conta recorrente"}</h3><p>O compromisso será projetado nos meses conforme a frequência escolhida.</p></div><button type="button" className="icon-button" onClick={resetRecurringForm}>×</button></div>
+          <div className="transaction-form-grid">
+            <label>Descrição<input value={recurringDescription} onChange={e=>setRecurringDescription(e.target.value)} required maxLength={140} placeholder="Ex.: Aluguel, internet, escola..."/></label>
+            <label>Valor previsto (R$)<input type="number" min="0.01" step="0.01" value={recurringAmount} onChange={e=>setRecurringAmount(e.target.value)} required/></label>
+            <label>Dia de vencimento<input type="number" min="1" max="31" value={recurringDueDay} onChange={e=>setRecurringDueDay(e.target.value)} required/></label>
+            <label>Frequência<select value={recurringFrequency} onChange={e=>setRecurringFrequency(e.target.value as "monthly"|"quarterly"|"yearly")}><option value="monthly">Mensal</option><option value="quarterly">Trimestral</option><option value="yearly">Anual</option></select></label>
+            <label>Categoria<select value={recurringCategory} onChange={e=>setRecurringCategory(e.target.value)}><option value="">Sem categoria</option>{categories.filter(c=>c.kind==="expense").map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+            <label>Conta para pagamento<select value={recurringAccount} onChange={e=>setRecurringAccount(e.target.value)}><option value="">Não informar</option>{accounts.filter(a=>a.active).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
+            <label>Início da recorrência<input type="date" value={recurringStartDate} onChange={e=>setRecurringStartDate(e.target.value)} required/></label>
+            <label>Fim da recorrência<input type="date" value={recurringEndDate} onChange={e=>setRecurringEndDate(e.target.value)}/></label>
+            <label className="notes-field">Observações<input value={recurringNotes} onChange={e=>setRecurringNotes(e.target.value)} maxLength={500} placeholder="Opcional"/></label>
+          </div>
+          <p className="form-hint">Ao registrar o pagamento, o app cria uma despesa nas movimentações e marca o compromisso como pago. Se o dia não existir em determinado mês, será usado o último dia daquele mês.</p>
+          <div className="form-actions"><button type="button" className="secondary-button" onClick={resetRecurringForm}>Cancelar</button><button className="primary-button" disabled={busy||!recurringDescription.trim()}>{busy?"Salvando...":"Salvar conta"}</button></div>
+        </form>}
+        <div className="panel module-list">
+          <div className="panel-heading"><div><h3>Compromissos de {monthLabel(selectedMonth)}</h3><p>Pagamentos previstos e situação no mês selecionado.</p></div></div>
+          {recurringBills.filter(b=>b.active&&recurringDueDate(b,selectedMonth)).length ? recurringBills.filter(b=>b.active&&recurringDueDate(b,selectedMonth)).map(b=>{const due=recurringDueDate(b,selectedMonth)!;const paid=recurringOccurrences.find(o=>o.recurring_bill_id===b.id&&o.due_on===due);const category=categories.find(c=>c.id===b.category_id);const account=accounts.find(a=>a.id===b.account_id);return <div className="setting-row recurring-row" key={b.id}><div><strong>{b.description}</strong><span>Vencimento: {dateBR(due)} · {b.frequency==="monthly"?"Mensal":b.frequency==="quarterly"?"Trimestral":"Anual"} · {category?.name??"Sem categoria"}{account?" · "+account.name:""}</span><span>{paid?<b className="positive-text">Pago em {dateBR(paid.paid_on)} · {money(Number(paid.amount))}</b>:<b className="negative-text">Pendente · {money(Number(b.amount))}</b>}</span></div><div className="row-actions">{!paid&&<button type="button" onClick={()=>markRecurringPaid(b,due)} disabled={busy}>Registrar pagamento</button>}<button type="button" onClick={()=>editRecurringBill(b)} disabled={busy}>Editar</button></div></div>;}):<div className="empty-state"><strong>Nenhuma conta prevista neste mês</strong><p>Cadastre contas fixas para visualizar os próximos vencimentos.</p></div>}
+        </div>
+        <div className="panel module-list"><div className="panel-heading"><div><h3>Cadastros recorrentes</h3><p>{recurringBills.length} conta(s), incluindo arquivadas.</p></div></div>{recurringBills.length?recurringBills.map(b=><div className="setting-row" key={b.id}><div><strong>{b.description}</strong><span>{money(Number(b.amount))} · Dia {b.due_day??"—"} · {b.frequency==="monthly"?"Mensal":b.frequency==="quarterly"?"Trimestral":"Anual"} · {b.active?"Ativa":"Arquivada"} · Início: {dateBR(b.start_date)}</span></div><div className="row-actions"><button type="button" onClick={()=>editRecurringBill(b)} disabled={busy}>Editar</button><button type="button" onClick={()=>toggleRecurringBill(b)} disabled={busy}>{b.active?"Arquivar":"Reativar"}</button></div></div>):<div className="empty-state"><strong>Nenhuma conta recorrente cadastrada</strong><p>Cadastre aluguel, escola, internet, seguros e outras despesas fixas.</p></div>}</div>
+      </section> : activeView === "budget" ? <section className="transactions-module">
         <div className="module-heading"><div><h2>Orçamento familiar</h2><p>Defina limites mensais por categoria e acompanhe as despesas realizadas.</p></div><button className="primary-button module-add" onClick={()=>{resetBudgetForm();setBudgetCategory(categories.find(x=>x.kind==="expense")?.id??"");setShowBudgetForm(true);}} disabled={!categories.some(x=>x.kind==="expense")}><span>+</span> Novo orçamento</button></div>
         {message&&<p className="notice success">{message}</p>}{error&&<p className="notice error">{error}</p>}
         <div className="metric-grid budget-metrics"><article className="metric-card"><div className="metric-label">TOTAL PLANEJADO</div><strong>{money(budgets.reduce((s,b)=>s+Number(b.planned_amount),0))}</strong><small>{monthLabel(selectedMonth)}</small></article><article className="metric-card"><div className="metric-label">DESPESAS REALIZADAS</div><strong className="negative-text">{money(monthTransactions.filter(t=>t.kind==="expense").reduce((s,t)=>s+Number(t.amount),0))}</strong><small>Todos os lançamentos de despesa do mês</small></article><article className="metric-card"><div className="metric-label">SALDO DO ORÇAMENTO</div><strong className={budgets.reduce((s,b)=>s+Number(b.planned_amount),0)-budgets.reduce((s,b)=>{const spent=monthTransactions.filter(t=>t.kind==="expense"&&t.category_id===b.category_id).reduce((n,t)=>n+Number(t.amount),0);return s+spent;},0)>=0?"positive-text":"negative-text"}>{money(budgets.reduce((s,b)=>s+Number(b.planned_amount),0)-budgets.reduce((s,b)=>{const spent=monthTransactions.filter(t=>t.kind==="expense"&&t.category_id===b.category_id).reduce((n,t)=>n+Number(t.amount),0);return s+spent;},0))}</strong><small>Planejado menos realizado nas categorias orçadas</small></article></div>
