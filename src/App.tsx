@@ -449,7 +449,7 @@ export default function App() {
   const refreshDebtData=async()=>{
     if(!client||!family?.id)return;
     const [dr,pr]=await Promise.all([
-      client.from("debts").select("id,debt_type,creditor,description,original_amount,current_balance,monthly_amount,due_day,start_date,end_date,notes,active").eq("family_id",family.id).order("active",{ascending:false}).order("creditor"),
+      client.from("debts").select("id,debt_type,creditor,description,original_amount,current_balance,monthly_amount,annual_interest_rate,due_day,start_date,end_date,notes,active").eq("family_id",family.id).order("active",{ascending:false}).order("creditor"),
       client.from("debt_payments").select("id,debt_id,amount,principal_amount,interest_amount,paid_on,notes").eq("family_id",family.id).order("paid_on",{ascending:false})
     ]);
     if(dr.error)throw dr.error;if(pr.error)throw pr.error;
@@ -505,7 +505,7 @@ export default function App() {
     const hasRates=rows.length>0&&rows.every(d=>d.rate!==null);
     const strategy=payoffStrategy==="avalanche"&&hasRates?"avalanche":"snowball";
     const extra=Math.max(0,Number(extraDebtBudget.replace(",","."))||0);
-    let months=0,totalInterest=0;
+    let months=0,totalInterest=0,stalled=false;
     while(rows.some(d=>d.balance>0.01)&&months<600){
       months++;
       rows.forEach(d=>{if(d.balance>0)d.balance+=d.balance*(d.rate??0)/100/12;});
@@ -514,9 +514,9 @@ export default function App() {
       const ordered=[...rows].filter(d=>d.balance>0).sort((a,b)=>strategy==="avalanche"?(b.rate??0)-(a.rate??0):a.balance-b.balance);
       for(const d of ordered){if(remaining<=0)break;const pay=Math.min(d.balance,remaining);d.balance-=pay;remaining-=pay;}
       rows.forEach(d=>{if(d.rate!==null&&d.balance>0)totalInterest+=0;});
-      if(rows.every(d=>d.balance>0.01&&d.payment<=0)&&extra<=0)break;
+      if(rows.every(d=>d.balance>0.01&&d.payment<=0)&&extra<=0){stalled=true;break;}
     }
-    return {count:source.length,months:months>=600?null:months,totalInterest,hasRates,strategy,extra};
+    return {count:source.length,months:months>=600||stalled?null:months,totalInterest,hasRates,strategy,extra};
   },[debts,extraDebtBudget,payoffStrategy]);
   const refreshCardData = async () => {
     if(!client||!family?.id)return;
