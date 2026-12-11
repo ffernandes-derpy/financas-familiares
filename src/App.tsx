@@ -45,13 +45,13 @@ export default function App() {
     let alive = true;
     const loadFamily = async () => {
       setLoading(true);
-      const { data: memberships, error: membershipError } = await supabase
+      const { data: memberships, error: membershipError } = await client
         .from("family_members").select("family_id,role").eq("user_id", session.user.id);
       if (!alive) return;
       if (membershipError) { setError(membershipError.message); setLoading(false); return; }
       const member = (memberships ?? [])[0] as Membership | undefined;
       if (!member) { setFamily(null); setRole(null); setLoading(false); return; }
-      const { data: familyData, error: familyError } = await supabase
+      const { data: familyData, error: familyError } = await client
         .from("families").select("id,name").eq("id", member.family_id).maybeSingle();
       if (!alive) return;
       if (familyError) setError(familyError.message);
