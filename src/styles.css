@@ -238,3 +238,21 @@
 .goal-progress-fill.over{background:#d8796e}
 .goal-progress-footer{font-size:10px}
 @media(max-width:520px){.goal-progress-heading,.goal-progress-footer{align-items:flex-start;flex-direction:column}}
+
+/* Relatórios e fechamento financeiro */
+.reports-module{gap:16px}
+.reports-module .report-actions{display:flex;align-items:end;gap:9px;flex-wrap:wrap}
+.reports-module .report-actions label{display:grid;gap:5px;font-size:12px;color:var(--muted,#687386);font-weight:600}
+.reports-module .report-actions select{min-height:40px;padding:8px 12px;border:1px solid var(--border,#e3e7ee);border-radius:9px;background:var(--surface,#fff);color:inherit}
+.report-table-panel,.report-categories-panel{padding:18px}
+.report-table-wrap{width:100%;overflow-x:auto}
+.report-table{width:100%;border-collapse:collapse;min-width:820px;font-size:13px}
+.report-table th,.report-table td{padding:12px 10px;text-align:right;border-bottom:1px solid var(--border,#edf0f4);white-space:nowrap}
+.report-table th:first-child,.report-table td:first-child{text-align:left}
+.report-table thead th{color:var(--muted,#687386);font-size:11px;text-transform:uppercase;letter-spacing:.04em}
+.report-table tfoot th{border-top:2px solid var(--border,#dce2eb);border-bottom:0;font-weight:750}
+.report-category-row{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:13px 2px;border-bottom:1px solid var(--border,#edf0f4)}
+.report-category-row:last-child{border-bottom:0}
+.report-category-row>div{display:grid;gap:4px}
+.report-category-row span{font-size:12px;color:var(--muted,#687386)}
+@media(max-width:760px){.reports-module .module-heading{align-items:flex-start;flex-direction:column}.reports-module .report-actions{width:100%;align-items:stretch}.reports-module .report-actions>*{flex:1}.report-metrics{grid-template-columns:1fr 1fr}.report-table-panel,.report-categories-panel{padding:13px}}
