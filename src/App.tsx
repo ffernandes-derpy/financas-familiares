@@ -41,6 +41,17 @@ export default function App() {
   const [invoices, setInvoices] = useState<Array<Invoice & { cardName: string; outstanding: number }>>([]);
   const [categories, setCategories] = useState<Category[]>([]);
   const [selectedMonth, setSelectedMonth] = useState(() => monthStart(new Date()));
+  const [activeView, setActiveView] = useState<"overview" | "transactions">("overview");
+  const [showTransactionForm, setShowTransactionForm] = useState(false);
+  const [editingTransactionId, setEditingTransactionId] = useState<string | null>(null);
+  const [transactionKind, setTransactionKind] = useState<"income" | "expense">("expense");
+  const [transactionDescription, setTransactionDescription] = useState("");
+  const [transactionAmount, setTransactionAmount] = useState("");
+  const [transactionDate, setTransactionDate] = useState(isoDate(new Date()));
+  const [transactionCategory, setTransactionCategory] = useState("");
+  const [transactionNotes, setTransactionNotes] = useState("");
+  const [transactionFilter, setTransactionFilter] = useState<"all" | "income" | "expense">("all");
+  const [transactionSearch, setTransactionSearch] = useState("");
 
   useEffect(() => {
     if (!client) { setLoading(false); return; }
@@ -78,7 +89,7 @@ export default function App() {
       const from = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth()-5, 1);
       const until = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth()+1, 1);
       const results = await Promise.all([
-        client.from("transactions").select("id,kind,description,amount,occurred_on,category_id").eq("family_id",family.id).gte("occurred_on",isoDate(from)).lt("occurred_on",isoDate(until)).order("occurred_on",{ascending:false}),
+        client.from("transactions").select("id,kind,description,amount,occurred_on,category_id,notes").eq("family_id",family.id).gte("occurred_on",isoDate(from)).lt("occurred_on",isoDate(until)).order("occurred_on",{ascending:false}),
         client.from("debts").select("id,creditor,description,current_balance,monthly_amount,active").eq("family_id",family.id).eq("active",true),
         client.from("credit_card_invoices").select("id,credit_card_id,original_amount,due_on,reference_month").eq("family_id",family.id).order("due_on",{ascending:true}),
         client.from("categories").select("id,name,kind").eq("family_id",family.id),
@@ -128,6 +139,66 @@ export default function App() {
   const chartMonths = Array.from({length:6},(_,i)=>new Date(selectedMonth.getFullYear(),selectedMonth.getMonth()-5+i,1));
   const chartValues = chartMonths.flatMap((m)=>{const start=isoDate(m);const end=isoDate(new Date(m.getFullYear(),m.getMonth()+1,1));const rows=transactions.filter((t)=>t.occurred_on>=start&&t.occurred_on<end);return [rows.filter((t)=>t.kind==="income").reduce((s,t)=>s+Number(t.amount),0),rows.filter((t)=>t.kind==="expense").reduce((s,t)=>s+Number(t.amount),0)];});
   const maxChart = Math.max(1,...chartValues);
+  const moduleTransactions = useMemo(() => transactions
+    .filter((t) => t.occurred_on >= isoDate(selectedMonth) && t.occurred_on < isoDate(new Date(selectedMonth.getFullYear(), selectedMonth.getMonth()+1, 1)))
+    .filter((t) => transactionFilter === "all" || t.kind === transactionFilter)
+    .filter((t) => !transactionSearch.trim() || t.description.toLocaleLowerCase("pt-BR").includes(transactionSearch.trim().toLocaleLowerCase("pt-BR")))
+    .sort((a,b) => b.occurred_on.localeCompare(a.occurred_on)), [transactions, selectedMonth, transactionFilter, transactionSearch]);
+
+  const resetTransactionForm = () => {
+    setShowTransactionForm(false); setEditingTransactionId(null); setTransactionKind("expense");
+    setTransactionDescription(""); setTransactionAmount(""); setTransactionDate(isoDate(new Date()));
+    setTransactionCategory(""); setTransactionNotes("");
+  };
+  const openNewTransaction = () => { resetTransactionForm(); setShowTransactionForm(true); };
+  const openEditTransaction = (t: Transaction & { notes?: string | null }) => {
+    setEditingTransactionId(t.id); setTransactionKind(t.kind === "income" ? "income" : "expense");
+    setTransactionDescription(t.description); setTransactionAmount(String(t.amount));
+    setTransactionDate(t.occurred_on); setTransactionCategory(t.category_id ?? "");
+    setTransactionNotes(t.notes ?? ""); setShowTransactionForm(true);
+  };
+  const refreshTransactions = async () => {
+    if (!client || !family?.id) return;
+    const from = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth()-5, 1);
+    const until = new Date(selectedMonth.getFullYear(), selectedMonth.getMonth()+1, 1);
+    const { data, error: refreshError } = await client.from("transactions")
+      .select("id,kind,description,amount,occurred_on,category_id,notes")
+      .eq("family_id", family.id).gte("occurred_on", isoDate(from)).lt("occurred_on", isoDate(until))
+      .order("occurred_on", { ascending: false });
+    if (refreshError) throw refreshError;
+    setTransactions((data ?? []) as Transaction[]);
+  };
+  const saveTransaction = async (event: FormEvent) => {
+    event.preventDefault();
+    if (!client || !family?.id) return;
+    const amount = Number(transactionAmount.replace(",", "."));
+    if (!transactionDescription.trim() || !Number.isFinite(amount) || amount <= 0 || !transactionDate) {
+      setError("Informe descrição, valor maior que zero e data válida."); return;
+    }
+    setBusy(true); setError(""); setMessage("");
+    const payload = {
+      family_id: family.id, kind: transactionKind, description: transactionDescription.trim(),
+      amount, occurred_on: transactionDate, category_id: transactionCategory || null,
+      notes: transactionNotes.trim() || null, created_by: session.user.id
+    };
+    const result = editingTransactionId
+      ? await client.from("transactions").update(payload).eq("id", editingTransactionId).eq("family_id", family.id)
+      : await client.from("transactions").insert(payload);
+    if (result.error) setError(result.error.message);
+    else {
+      try { await refreshTransactions(); setMessage(editingTransactionId ? "Lançamento atualizado." : "Lançamento cadastrado."); resetTransactionForm(); }
+      catch (e) { setError(e instanceof Error ? e.message : "Lançamento salvo, mas não foi possível atualizar a lista."); }
+    }
+    setBusy(false);
+  };
+  const removeTransaction = async (id: string) => {
+    if (!client || !family?.id || !window.confirm("Deseja excluir este lançamento? Esta ação não pode ser desfeita.")) return;
+    setBusy(true); setError(""); setMessage("");
+    const { error: deleteError } = await client.from("transactions").delete().eq("id", id).eq("family_id", family.id);
+    if (deleteError) setError(deleteError.message);
+    else { try { await refreshTransactions(); setMessage("Lançamento excluído."); } catch (e) { setError(e instanceof Error ? e.message : "Não foi possível atualizar a lista."); } }
+    setBusy(false);
+  };
 
   const handleAuth = async (event: FormEvent) => {
     event.preventDefault(); if (!client) return; setBusy(true); setError(""); setMessage("");
@@ -173,9 +244,31 @@ export default function App() {
   if(!family)return <main className="auth-shell"><section className="workspace-card"><header className="workspace-header"><div className="brand-mark"><Wallet size={25}/></div><div className="workspace-user"><strong>{session.user.user_metadata?.full_name||session.user.email}</strong><span>{session.user.email}</span></div><button className="icon-button" title="Sair" onClick={()=>client.auth.signOut()}><LogOut size={18}/></button></header><span className="eyebrow">PRIMEIRO ACESSO</span><h1>Vamos configurar sua família.</h1><p className="muted">Crie o espaço compartilhado ou informe o código de convite recebido.</p><form onSubmit={createFamily} className="form-stack"><label>Nome da família<input value={familyName} onChange={e=>setFamilyName(e.target.value)} required maxLength={80}/></label><button className="primary-button" disabled={busy}>Criar espaço familiar<ArrowRight size={17}/></button></form><div className="invite-divider"><span>OU</span></div><h3>Já recebeu um convite?</h3><form onSubmit={acceptInvite} className="form-stack"><label>Código do convite<input value={acceptToken} onChange={e=>setAcceptToken(e.target.value)} required placeholder="Cole o código recebido"/></label><button className="secondary-button" disabled={busy}>Aceitar convite</button></form>{message&&<p className="notice success">{message}</p>}{error&&<p className="notice error">{error}</p>}</section></main>;
 
   return <main className="dashboard-shell">
-    <aside className="sidebar"><div className="sidebar-brand"><div className="brand-mark"><Wallet size={23}/></div><div><strong>Finanças</strong><span>DA FAMÍLIA</span></div></div><div className="sidebar-family"><span>ESPAÇO FAMILIAR</span><strong>{family.name}</strong><small><CheckCircle2 size={13}/> Compartilhado</small></div><nav className="side-nav"><div className="nav-item active"><Wallet size={17}/> Visão geral</div><div className="nav-item disabled"><ArrowDownLeft size={17}/> Receitas e despesas <span>Em breve</span></div><div className="nav-item disabled"><CreditCard size={17}/> Cartões e faturas <span>Em breve</span></div><div className="nav-item disabled"><ReceiptText size={17}/> Dívidas e acordos <span>Em breve</span></div><div className="nav-item disabled"><PiggyBank size={17}/> Orçamento <span>Em breve</span></div></nav><div className="sidebar-bottom"><div className="privacy-note"><ShieldCheck size={16}/><span>Seus dados são privados e visíveis apenas aos membros da família.</span></div><button className="logout-button" onClick={()=>client.auth.signOut()}><LogOut size={16}/> Sair da conta</button></div></aside>
+    <aside className="sidebar"><div className="sidebar-brand"><div className="brand-mark"><Wallet size={23}/></div><div><strong>Finanças</strong><span>DA FAMÍLIA</span></div></div><div className="sidebar-family"><span>ESPAÇO FAMILIAR</span><strong>{family.name}</strong><small><CheckCircle2 size={13}/> Compartilhado</small></div><nav className="side-nav"><div className={"nav-item "+(activeView==="overview"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("overview")}><Wallet size={17}/> Visão geral</div><div className={"nav-item "+(activeView==="transactions"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("transactions")}><ArrowDownLeft size={17}/> Receitas e despesas</div><div className="nav-item disabled"><CreditCard size={17}/> Cartões e faturas <span>Em breve</span></div><div className="nav-item disabled"><ReceiptText size={17}/> Dívidas e acordos <span>Em breve</span></div><div className="nav-item disabled"><PiggyBank size={17}/> Orçamento <span>Em breve</span></div></nav><div className="sidebar-bottom"><div className="privacy-note"><ShieldCheck size={16}/><span>Seus dados são privados e visíveis apenas aos membros da família.</span></div><button className="logout-button" onClick={()=>client.auth.signOut()}><LogOut size={16}/> Sair da conta</button></div></aside>
     <section className="dashboard-main"><header className="dashboard-topbar"><div><span className="eyebrow">PAINEL FINANCEIRO</span><h1>Visão geral</h1></div><div className="top-user"><div className="avatar">{(session.user.user_metadata?.full_name||session.user.email||"F").slice(0,1).toUpperCase()}</div><div><strong>{session.user.user_metadata?.full_name||"Membro da família"}</strong><span>{session.user.email}</span></div><button className="icon-button" title="Sair" onClick={()=>client.auth.signOut()}><LogOut size={17}/></button></div></header>
       <div className="dashboard-content"><div className="welcome-row"><div><h2>Olá, {(session.user.user_metadata?.full_name||"bem-vindo").split(" ")[0]} 👋</h2><p>Acompanhe a saúde financeira da família em um só lugar.</p></div><div className="month-select"><CalendarDays size={16}/><input aria-label="Mês de referência" type="month" value={selectedMonth.getFullYear()+"-"+String(selectedMonth.getMonth()+1).padStart(2,"0")} onChange={(e)=>{const parts=e.target.value.split("-").map(Number);if(parts[0]&&parts[1])setSelectedMonth(new Date(parts[0],parts[1]-1,1));}}/></div></div>
+      {activeView === "transactions" ? <section className="transactions-module">
+        <div className="module-heading"><div><h2>Receitas e despesas</h2><p>Registre e acompanhe as movimentações da família.</p></div><button className="primary-button module-add" onClick={openNewTransaction}><span>+</span> Novo lançamento</button></div>
+        {message && <p className="notice success">{message}</p>}{error && <p className="notice error">{error}</p>}
+        {showTransactionForm && <form className="panel transaction-form" onSubmit={saveTransaction}>
+          <div className="panel-heading"><div><h3>{editingTransactionId ? "Editar lançamento" : "Novo lançamento"}</h3><p>Os dados serão compartilhados com os membros da família.</p></div><button type="button" className="icon-button" onClick={resetTransactionForm} aria-label="Fechar">×</button></div>
+          <div className="transaction-form-grid">
+            <label>Tipo<select value={transactionKind} onChange={e=>{setTransactionKind(e.target.value as "income"|"expense");setTransactionCategory("");}}><option value="expense">Despesa</option><option value="income">Receita</option></select></label>
+            <label>Descrição<input value={transactionDescription} onChange={e=>setTransactionDescription(e.target.value)} required maxLength={140} placeholder="Ex.: Supermercado, salário..."/></label>
+            <label>Valor (R$)<input type="number" min="0.01" step="0.01" value={transactionAmount} onChange={e=>setTransactionAmount(e.target.value)} required placeholder="0,00"/></label>
+            <label>Data<input type="date" value={transactionDate} onChange={e=>setTransactionDate(e.target.value)} required/></label>
+            <label>Categoria<select value={transactionCategory} onChange={e=>setTransactionCategory(e.target.value)}><option value="">Sem categoria</option>{categories.filter(c=>c.kind===transactionKind).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
+            <label className="notes-field">Observações<input value={transactionNotes} onChange={e=>setTransactionNotes(e.target.value)} maxLength={500} placeholder="Opcional"/></label>
+          </div>
+          {categories.filter(c=>c.kind===transactionKind).length===0 && <p className="form-hint">Ainda não há categorias deste tipo cadastradas. Você pode salvar sem categoria; a gestão de categorias será incluída na próxima evolução.</p>}
+          <div className="form-actions"><button type="button" className="secondary-button" onClick={resetTransactionForm}>Cancelar</button><button className="primary-button" disabled={busy}>{busy?"Salvando...":editingTransactionId?"Salvar alterações":"Salvar lançamento"}</button></div>
+        </form>}
+        <div className="panel transaction-filters"><label>Buscar<input value={transactionSearch} onChange={e=>setTransactionSearch(e.target.value)} placeholder="Buscar pela descrição"/></label><label>Tipo<select value={transactionFilter} onChange={e=>setTransactionFilter(e.target.value as "all"|"income"|"expense")}><option value="all">Todos</option><option value="income">Receitas</option><option value="expense">Despesas</option></select></label><div className="filter-total"><span>Total no período</span><strong>{money(moduleTransactions.reduce((sum,t)=>sum+(t.kind==="income"?1:-1)*Number(t.amount),0))}</strong></div></div>
+        {dashboardLoading ? <div className="dashboard-loading"><div className="spinner"/>Carregando lançamentos...</div> : <div className="panel module-list">
+          <div className="panel-heading"><div><h3>{monthLabel(selectedMonth)}</h3><p>{moduleTransactions.length} lançamento(s) encontrados</p></div></div>
+          {moduleTransactions.length ? <div className="transaction-table"><div className="transaction-head"><span>DESCRIÇÃO</span><span>CATEGORIA</span><span>DATA</span><span>VALOR</span><span>AÇÕES</span></div>{moduleTransactions.map(t=><div className="transaction-row module-transaction-row" key={t.id}><div className="transaction-description"><span className={"transaction-symbol "+t.kind}>{t.kind==="income"?<ArrowDownLeft size={16}/>:<ArrowUpRight size={16}/>}</span><strong>{t.description}</strong></div><span className="transaction-category">{t.category_id?categoryMap.get(t.category_id)??"Sem categoria":"Sem categoria"}</span><span className="transaction-date">{dateBR(t.occurred_on)}</span><strong className={t.kind==="income"?"positive-text":"negative-text"}>{t.kind==="expense"?"−":"+"} {money(Number(t.amount))}</strong><div className="row-actions"><button type="button" onClick={()=>openEditTransaction(t)} disabled={busy}>Editar</button><button type="button" className="danger-action" onClick={()=>removeTransaction(t.id)} disabled={busy}>Excluir</button></div></div>)}</div> : <div className="empty-state"><div className="empty-icon"><Wallet size={22}/></div><strong>Nenhum lançamento neste período</strong><p>Use “Novo lançamento” para registrar a primeira receita ou despesa.</p></div>}
+        </div>}
+      </section> : <>
       {dashboardError&&<div className="dashboard-alert"><AlertCircle size={17}/>{dashboardError}</div>}
       {dashboardLoading?<div className="dashboard-loading"><div className="spinner"/><span>Atualizando seus números...</span></div>:<>
         <section className="metric-grid">
@@ -188,6 +281,6 @@ export default function App() {
           <article className="panel invoice-panel"><div className="panel-heading"><div><h3>Faturas em aberto</h3><p>Saldo ainda não pago</p></div><CreditCard size={19}/></div><div className="invoice-total">{money(outstandingInvoices)}</div>{invoices.length?<div className="invoice-list">{invoices.slice(0,4).map(i=><div className="invoice-row" key={i.id}><div><strong>{i.cardName}</strong><span>Vencimento {dateBR(i.due_on)}</span></div><b>{money(i.outstanding)}</b></div>)}</div>:<div className="empty-inline">Nenhuma fatura em aberto cadastrada.</div>}</article></section>
         <section className="panel transactions-panel"><div className="panel-heading"><div><h3>Movimentações recentes</h3><p>Últimos lançamentos registrados</p></div><span className="view-note">Exibindo até 7 registros</span></div>{recentTransactions.length?<div className="transaction-table"><div className="transaction-head"><span>DESCRIÇÃO</span><span>CATEGORIA</span><span>DATA</span><span>VALOR</span></div>{recentTransactions.map(t=><div className="transaction-row" key={t.id}><div className="transaction-description"><span className={"transaction-symbol "+t.kind}>{t.kind==="income"?<ArrowDownLeft size={16}/>:t.kind==="expense"?<ArrowUpRight size={16}/>:<ArrowRight size={16}/>}</span><strong>{t.description}</strong></div><span className="transaction-category">{t.category_id?categoryMap.get(t.category_id)??"Sem categoria":"Sem categoria"}</span><span className="transaction-date">{dateBR(t.occurred_on)}</span><strong className={t.kind==="income"?"positive-text":t.kind==="expense"?"negative-text":""}>{t.kind==="expense"?"−":t.kind==="income"?"+":""} {money(Number(t.amount))}</strong></div>)}</div>:<div className="empty-state"><div className="empty-icon"><Wallet size={22}/></div><strong>Seu painel está pronto para começar</strong><p>Quando cadastrarmos suas receitas e despesas, os indicadores e gráficos serão preenchidos automaticamente.</p></div>}</section>
         <section className="dashboard-bottom"><div className="panel debt-summary"><div className="panel-heading"><div><h3>Compromissos financeiros</h3><p>Resumo das dívidas cadastradas</p></div><ReceiptText size={19}/></div>{debts.length?debts.slice(0,4).map(d=><div className="debt-row" key={d.id}><div><strong>{d.creditor}</strong><span>{d.description}</span></div><div><b>{money(Number(d.current_balance??0))}</b><small>Parcela: {money(Number(d.monthly_amount??0))}</small></div></div>):<div className="empty-inline">Nenhuma dívida cadastrada. Em breve você poderá registrar empréstimos, financiamentos e acordos.</div>}</div><div className="panel guidance-panel"><div className="guidance-icon"><HeartHandshake size={22}/></div><h3>Organização em conjunto</h3><p>Você e os demais membros da família compartilham o mesmo painel. Cada lançamento fica disponível para todos os integrantes autorizados.</p><div className="guidance-security"><ShieldCheck size={16}/> Ambiente familiar protegido</div></div></section>
-      </>}</div><footer className="dashboard-footer">Finanças da Família · Dados compartilhados com segurança · Valores em reais (R$)</footer></section>
+      </>}</>}</div><footer className="dashboard-footer>Finanças da Família · Dados compartilhados com segurança · Valores em reais (R$)</footer></section>
   </main>;
 }
