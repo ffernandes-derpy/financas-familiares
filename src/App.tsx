@@ -7,6 +7,7 @@ type Family = { id: string; name: string };
 type Membership = { family_id: string; role: "owner" | "member" };
 
 export default function App() {
+  const client = supabase;
   const [session, setSession] = useState<any>(null);
   const [loading, setLoading] = useState(true);
   const [busy, setBusy] = useState(false);
@@ -24,12 +25,12 @@ export default function App() {
   const [error, setError] = useState("");
 
   useEffect(() => {
-    if (!supabase) { setLoading(false); return; }
+    if (!client) { setLoading(false); return; }
     let alive = true;
-    supabase.auth.getSession().then(({ data }) => {
+    client.auth.getSession().then(({ data }) => {
       if (alive) { setSession(data.session); setLoading(false); }
     });
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, nextSession) => {
+    const { data: listener } = client.auth.onAuthStateChange((_event, nextSession) => {
       setSession(nextSession);
       setMessage("");
       setError("");
@@ -38,7 +39,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!supabase || !session?.user) {
+    if (!client || !session?.user) {
       setFamily(null); setRole(null); return;
     }
     let alive = true;
@@ -64,11 +65,11 @@ export default function App() {
 
   const handleAuth = async (event: FormEvent) => {
     event.preventDefault();
-    if (!supabase) return;
+    if (!client) return;
     setBusy(true); setError(""); setMessage("");
     try {
       if (mode === "signup") {
-        const { data, error: authError } = await supabase.auth.signUp({
+        const { data, error: authError } = await client.auth.signUp({
           email: email.trim(), password,
           options: { data: { full_name: fullName.trim() } },
         });
@@ -76,7 +77,7 @@ export default function App() {
         if (!data.session) setMessage("Cadastro recebido. Confirme seu e-mail pelo link enviado para entrar no aplicativo.");
         else setMessage("Conta criada. Agora vamos configurar a família.");
       } else {
-        const { error: authError } = await supabase.auth.signInWithPassword({ email: email.trim(), password });
+        const { error: authError } = await client.auth.signInWithPassword({ email: email.trim(), password });
         if (authError) throw authError;
       }
     } catch (e) { setError(e instanceof Error ? e.message : "Não foi possível autenticar."); }
@@ -85,16 +86,16 @@ export default function App() {
 
   const createFamily = async (event: FormEvent) => {
     event.preventDefault();
-    if (!supabase || !session?.user) return;
+    if (!client || !session?.user) return;
     setBusy(true); setError("");
-    const { error: createError } = await supabase.from("families").insert({ name: familyName.trim() });
+    const { error: createError } = await client.from("families").insert({ name: familyName.trim() });
     if (createError) setError(createError.message);
     else {
       setMessage("Família criada. Seu usuário foi registrado como administrador.");
-      const { data: memberships } = await supabase.from("family_members").select("family_id,role").eq("user_id", session.user.id);
+      const { data: memberships } = await client.from("family_members").select("family_id,role").eq("user_id", session.user.id);
       const membership = memberships?.[0] as Membership | undefined;
       if (membership) {
-        const { data } = await supabase.from("families").select("id,name").eq("id", membership.family_id).maybeSingle();
+        const { data } = await client.from("families").select("id,name").eq("id", membership.family_id).maybeSingle();
         setFamily(data as Family | null); setRole(membership.role);
       }
     }
@@ -103,9 +104,9 @@ export default function App() {
 
   const createInvite = async (event: FormEvent) => {
     event.preventDefault();
-    if (!supabase) return;
+    if (!client) return;
     setBusy(true); setError(""); setMessage("");
-    const { data, error: inviteError } = await supabase.rpc("create_family_invitation", { invited_email: inviteEmail.trim() });
+    const { data, error: inviteError } = await client.rpc("create_family_invitation", { invited_email: inviteEmail.trim() });
     if (inviteError) setError(inviteError.message);
     else { setInviteToken(data as string); setMessage("Convite criado. Compartilhe o código com a pessoa convidada."); }
     setBusy(false);
@@ -113,24 +114,24 @@ export default function App() {
 
   const acceptInvite = async (event: FormEvent) => {
     event.preventDefault();
-    if (!supabase) return;
+    if (!client) return;
     setBusy(true); setError(""); setMessage("");
-    const { data, error: acceptError } = await supabase.rpc("accept_family_invitation", { invitation_token: acceptToken.trim() });
+    const { data, error: acceptError } = await client.rpc("accept_family_invitation", { invitation_token: acceptToken.trim() });
     if (acceptError) setError(acceptError.message);
     else {
       const joined = (data as { family_id: string; family_name: string }[] | null)?.[0];
       setMessage(joined ? `Você entrou na família ${joined.family_name}.` : "Convite aceito.");
-      const { data: memberships } = await supabase.from("family_members").select("family_id,role").eq("user_id", session.user.id);
+      const { data: memberships } = await client.from("family_members").select("family_id,role").eq("user_id", session.user.id);
       const member = memberships?.[0] as Membership | undefined;
       if (member) {
-        const { data: familyData } = await supabase.from("families").select("id,name").eq("id", member.family_id).maybeSingle();
+        const { data: familyData } = await client.from("families").select("id,name").eq("id", member.family_id).maybeSingle();
         setFamily(familyData as Family | null); setRole(member.role);
       }
     }
     setBusy(false);
   };
 
-  if (!isSupabaseConfigured || !supabase) return (
+  if (!isSupabaseConfigured || !client) return (
     <main className="auth-shell"><section className="auth-card"><Wallet size={30}/><h1>Finanças da Família</h1><p>Configure as variáveis do Supabase para ativar o aplicativo.</p></section></main>
   );
 
@@ -165,7 +166,7 @@ export default function App() {
         <header className="workspace-header">
           <div className="brand-mark"><Wallet size={25}/></div>
           <div className="workspace-user"><strong>{session.user.user_metadata?.full_name || session.user.email}</strong><span>{session.user.email}</span></div>
-          <button className="icon-button" title="Sair" onClick={()=>supabase.auth.signOut()}><LogOut size={18}/></button>
+          <button className="icon-button" title="Sair" onClick={()=>client.auth.signOut()}><LogOut size={18}/></button>
         </header>
         {!family ? (
           <>
