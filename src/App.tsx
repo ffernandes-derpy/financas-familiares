@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import type { FormEvent } from "react";
-import { ArrowDownLeft, ArrowRight, ArrowUpRight, CalendarDays, CheckCircle2, CreditCard, HeartHandshake, LogOut, ReceiptText, ShieldCheck, TrendingDown, TrendingUp, Wallet, AlertCircle, PiggyBank } from "lucide-react";
+import { ArrowDownLeft, ArrowRight, ArrowUpRight, CalendarDays, CheckCircle2, CreditCard, HeartHandshake, LogOut, ReceiptText, ShieldCheck, TrendingDown, TrendingUp, Wallet, AlertCircle, PiggyBank, RefreshCw } from "lucide-react";
 import { isSupabaseConfigured, supabase } from "./supabase";
 
 type Family = { id: string; name: string };
