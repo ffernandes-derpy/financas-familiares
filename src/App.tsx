@@ -251,7 +251,7 @@ export default function App() {
     const rows=reportMonths.map(m=>[m.key,m.income,m.expenses,m.result,m.planned,m.debtPaid,m.cardsPaid,m.charges,m.count]);
     const categoryRows=[["Categorias de despesas"],["Categoria","Total"],...reportCategories.map(c=>[c.name,c.amount])];
     const csv=[header,...rows,[],...categoryRows].map(row=>row.map(value=>'"'+String(value??"").replace(/"/g,'""')+'"').join(";")).join("\r\n");
-    const blob=new Blob(["\\uFEFF",csv],{type:"text/csv;charset=utf-8;"});
+    const blob=new Blob(["\uFEFF",csv],{type:"text/csv;charset=utf-8;"});
     const url=URL.createObjectURL(blob);const link=document.createElement("a");link.href=url;link.download="relatorio-financeiro-"+reportYear+".csv";document.body.appendChild(link);link.click();link.remove();URL.revokeObjectURL(url);
   };
   const cashflowMonths=useMemo<CashflowMonth[]>(()=>{
