@@ -124,7 +124,8 @@ export default function App() {
         client.from("credit_card_invoices").select("id,credit_card_id,original_amount,due_on,reference_month").eq("family_id",family.id).order("due_on",{ascending:true}),
         client.from("categories").select("id,name,kind").eq("family_id",family.id),
         client.from("credit_cards").select("id,name,issuer,credit_limit,closing_day,due_day,account_id,active").eq("family_id",family.id).order("name"),
-        client.from("accounts").select("id,name,account_type,institution,opening_balance,active").eq("family_id",family.id).order("name")
+        client.from("accounts").select("id,name,account_type,institution,opening_balance,active").eq("family_id",family.id).order("name"),
+        client.from("monthly_budgets").select("id,category_id,reference_month,planned_amount,notes").eq("family_id",family.id).eq("reference_month",isoDate(selectedMonth))
       ]);
       if (!alive) return;
       const failed = results.find((r) => r.error);
@@ -154,6 +155,7 @@ export default function App() {
       setInvoices(invoiceRows.map((i) => ({...i,cardName:cardMap.get(i.credit_card_id)??"Cartão",outstanding:Math.max(0,Number(i.original_amount)+(chargeMap.get(i.id)??0)-(paymentMap.get(i.id)??0))})).filter((i) => i.outstanding>0));
       setCategories((results[3].data ?? []) as Category[]);
       setAccounts((results[5].data ?? []) as Account[]);
+      setBudgets((results[6].data ?? []) as MonthlyBudget[]);
       setDashboardLoading(false);
     };
     void loadDashboard();
