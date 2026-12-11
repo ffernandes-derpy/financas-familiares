@@ -160,3 +160,8 @@
 .setting-row strong{font-size:11px;color:#34495e}
 .setting-row span{font-size:9px;color:#82909e;line-height:1.5}
 @media(max-width:600px){.setting-row{align-items:flex-start;flex-direction:column}.setting-row .row-actions{width:100%;justify-content:flex-start}}
+
+/* Cartões e faturas */
+.cards-summary{font:800 14px Manrope,sans-serif;color:#29435d;white-space:nowrap}
+.module-list>.panel-heading>strong{font:800 15px Manrope,sans-serif;color:#29435d}
+@media(max-width:600px){.cards-summary{font-size:12px}.module-list>.panel-heading{align-items:center}}
