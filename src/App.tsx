@@ -723,7 +723,7 @@ export default function App() {
         </div>
         <p className="form-hint">O resultado é calculado por receitas menos despesas lançadas. Pagamentos de dívidas e faturas aparecem em colunas separadas para evitar dupla contagem quando compras de cartão já foram registradas como despesas. O relatório não altera nem bloqueia lançamentos; é uma consolidação para conferência.</p>
         </>:<div className="empty-state"><strong>Nenhum dado disponível</strong><p>Não foi possível carregar os dados deste ano.</p></div>}
-      </section> : {activeView === "planning" ? <section className="transactions-module planning-module">
+      </section> : activeView === "planning" ? <section className="transactions-module planning-module">
         <div className="module-heading"><div><h2>Planejamento financeiro de 2027</h2><p>Metas mensais e simulação de quitação com base nos saldos e parcelas cadastrados.</p></div><button className="primary-button module-add" onClick={()=>{resetGoalForm();setShowGoalForm(true);}}><span>+</span> Nova meta</button></div>
         {message&&<p className="notice success">{message}</p>}{error&&<p className="notice error">{error}</p>}
         <div className="panel module-list"><div className="panel-heading"><div><h3>Metas de {monthLabel(selectedMonth)}</h3><p>Defina objetivos mensais de reserva, limite de gastos ou pagamento de dívidas.</p></div><strong>{financialGoals.length} meta(s)</strong></div>
