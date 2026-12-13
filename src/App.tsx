@@ -240,7 +240,7 @@ export default function App() {
         const due=new Date(dueOn+"T12:00:00");const days=Math.round((due.getTime()-today.getTime())/86400000);
         alerts.push({id,title,description,dueOn,amount,severity:days<0?"overdue":"upcoming",source});
       };
-      const bills=(billResult.data??[]) as Array<Pick<RecurringBill,"id"|"description"|"amount"|"due_day"|"active"|"start_date"|"end_date"|"frequency">>;
+      const bills=(billResult.data??[]) as RecurringBill[];
       for(const bill of bills){
         for(let offset=0;offset<2;offset++){
           const month=new Date(today.getFullYear(),today.getMonth()+offset,1);
@@ -306,7 +306,7 @@ export default function App() {
         const pct=planned>0?spent/planned*100:0;
         if(pct>=80){
           const name=categoryNames.get(budget.category_id)??"Categoria";
-          alerts.push({id:"budget-"+budget.id,title:"Orçamento: "+name,description:pct>=100?"Limite mensal ultrapassado":"Atenção: "+Math.round(pct)+"% do limite utilizado",dueOn:null,amount:spent,severity:pct>=100?"overdue":"warning",source:"Orçamento familiar"});
+          alerts.push({id:"budget-"+budget.id,title:"Orçamento: "+name,description:pct>=100?"Limite mensal ultrapassado":"Atenção: "+Math.round(pct)+"% do limite utilizado",dueOn:null,amount:spent,severity:"warning",source:"Orçamento familiar"});
         }
       }
       const severityRank={overdue:0,warning:1,upcoming:2};
@@ -820,7 +820,7 @@ export default function App() {
             <article className="metric-card"><div className="metric-label">PRÓXIMOS VENCIMENTOS</div><strong>{financialAlerts.filter(a=>a.severity==="upcoming").length}</strong><small>Nos próximos 14 dias</small></article>
             <article className="metric-card"><div className="metric-label">AVISOS DE ORÇAMENTO</div><strong>{financialAlerts.filter(a=>a.source==="Orçamento familiar").length}</strong><small>Limites a partir de 80% utilizados</small></article>
           </div>
-          <div className="panel module-list"><div className="panel-heading"><div><h3>O que precisa de atenção</h3><p>Compromissos em aberto até os próximos 60 dias e orçamento do mês atual.</p></div><strong>{financialAlerts.length} alerta(s)</strong></div>
+          <div className="panel module-list"><div className="panel-heading"><div><h3>O que precisa de atenção</h3><p>Compromissos vencidos ou com vencimento nos próximos 14 dias e orçamento do mês atual.</p></div><strong>{financialAlerts.length} alerta(s)</strong></div>
             {financialAlerts.length?financialAlerts.map(alert=><div className={"alert-row "+alert.severity} key={alert.id}><div className="alert-icon"><AlertCircle size={18}/></div><div className="alert-copy"><strong>{alert.title}</strong><span>{alert.description} · {alert.source}{alert.dueOn?" · "+dateBR(alert.dueOn):""}</span></div><b>{money(alert.amount)}</b></div>):<div className="empty-state"><div className="empty-icon"><CheckCircle2 size={22}/></div><strong>Nenhum alerta financeiro encontrado</strong><p>Não há vencimentos próximos ou atrasados, nem limites de orçamento acima de 80% com os dados cadastrados.</p></div>}
           </div>
           <p className="form-hint">Os alertas são atualizados ao abrir esta tela ou selecionar “Atualizar alertas”. Eles não substituem a confirmação de pagamento no banco e não enviam notificações por e-mail ou push.</p>
