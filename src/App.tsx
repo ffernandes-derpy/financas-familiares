@@ -35,7 +35,7 @@ const normalizeImportText=(value:string)=>value.normalize("NFD").replace(/[\u030
 const parseBankStatement=(text:string,extension:string):Omit<BankImportRow,"id"|"duplicate"|"account_id"|"category_id">[]=>{
   const rows:Omit<BankImportRow,"id"|"duplicate"|"account_id"|"category_id">[]=[];
   if(extension==="ofx"){
-    const blocks=text.match(/<STMTTRN>[\\s\\S]*?(?=<STMTTRN>|<\\/BANKTRANLIST>|$)/gi)??[];
+    const blocks=text.match(/<STMTTRN>[\s\S]*?(?=<STMTTRN>|<\/BANKTRANLIST>|$)/gi)??[];
     for(const block of blocks){
       const get=(tag:string)=>block.match(new RegExp("<"+tag+">\\s*([^<\\r\\n]+)","i"))?.[1]?.trim()??"";
       const rawDate=get("DTPOSTED").slice(0,8),rawAmount=Number(get("TRNAMT").replace(",","."));
