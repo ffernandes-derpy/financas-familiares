@@ -29,6 +29,47 @@ type CashflowSource = {
 };
 type ReportData = { transactions:Transaction[]; budgets:Array<{reference_month:string;planned_amount:number|string}>; debtPayments:Array<{amount:number|string;paid_on:string}>; invoicePayments:Array<{amount:number|string;paid_on:string}>; charges:Array<{amount:number|string;charged_on:string}> };
 type FinancialAlert = { id:string; title:string; description:string; dueOn:string|null; amount:number; severity:"overdue"|"upcoming"|"warning"; source:string };
+
+type BankImportRow = { id:string; date:string; description:string; amount:number; kind:"income"|"expense"; category_id:string|null; duplicate:boolean; account_id:string };
+const normalizeImportText=(value:string)=>value.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]/g,"").slice(0,100);
+const parseBankStatement=(text:string,extension:string):Omit<BankImportRow,"id"|"duplicate"|"account_id"|"category_id">[]=>{
+  const rows:Omit<BankImportRow,"id"|"duplicate"|"account_id"|"category_id">[]=[];
+  if(extension==="ofx"){
+    const blocks=text.match(/<STMTTRN>[\s\S]*?<\/STMTTRN>/gi)??[];
+    for(const block of blocks){
+      const get=(tag:string)=>block.match(new RegExp("<"+tag+">([^<\\r\\n]+)","i"))?.[1]?.trim()??"";
+      const rawDate=get("DTPOSTED").slice(0,8),rawAmount=Number(get("TRNAMT").replace(",","."));
+      const date=rawDate.length===8?rawDate.slice(0,4)+"-"+rawDate.slice(4,6)+"-"+rawDate.slice(6,8):"";
+      const description=(get("NAME")||get("MEMO")||"Movimentação bancária").replace(/\s+/g," ").trim();
+      if(date&&Number.isFinite(rawAmount)&&rawAmount!==0)rows.push({date,description,amount:Math.abs(rawAmount),kind:rawAmount>0?"income":"expense"});
+    }
+    return rows;
+  }
+  const lines=text.replace(/^\uFEFF/,"").split(/\r?\n/).filter(x=>x.trim());
+  if(lines.length<2)throw new Error("O CSV precisa ter cabeçalho e ao menos uma movimentação.");
+  const first=lines[0],delimiter=(first.match(/;/g)||[]).length>(first.match(/,/g)||[]).length?";":(first.match(/\t/g)||[]).length>(first.match(/,/g)||[]).length?"\t":",";
+  const split=(line:string)=>{const out:string[]=[];let value="",quoted=false;for(let i=0;i<line.length;i++){const ch=line[i];if(ch==='"'&&line[i+1]==='"'&&quoted){value+='"';i++;}else if(ch==='"')quoted=!quoted;else if(ch===delimiter&&!quoted){out.push(value.trim());value="";}else value+=ch;}out.push(value.trim());return out;};
+  const headers=split(first).map(x=>normalizeImportText(x));
+  const find=(names:string[])=>headers.findIndex(h=>names.some(n=>h===normalizeImportText(n)||h.includes(normalizeImportText(n))));
+  const dateIx=find(["data","date","dtlancto","datamovimento"]),descIx=find(["descricao","historico","memo","description","lancamento"]),amountIx=find(["valor","amount","value"]);
+  const typeIx=find(["tipo","type","natureza","credito debito"]),debitIx=find(["debito","debit"]),creditIx=find(["credito","credit"]);
+  if(dateIx<0||descIx<0||amountIx<0)throw new Error("Não identifiquei as colunas de data, descrição e valor. Use cabeçalhos como Data, Descrição e Valor.");
+  for(const line of lines.slice(1)){
+    const cols=split(line);if(!cols[dateIx]||!cols[descIx]||!cols[amountIx])continue;
+    const rawDate=cols[dateIx].trim();let date="";
+    if(/^\d{4}-\d{2}-\d{2}/.test(rawDate))date=rawDate.slice(0,10);
+    else if(/^\d{2}\/\d{2}\/\d{4}$/.test(rawDate)){const [d,m,y]=rawDate.split("/");date=y+"-"+m+"-"+d;}
+    else if(/^\d{8}$/.test(rawDate))date=rawDate.slice(0,4)+"-"+rawDate.slice(4,6)+"-"+rawDate.slice(6,8);
+    const raw=cols[amountIx].replace(/R\$|\s/g,"").replace(/\.(?=\d{3}(?:\D|$))/g,"").replace(",",".");
+    let amount=Math.abs(Number(raw));if(!date||!Number.isFinite(amount)||amount<=0)continue;
+    const kindText=(typeIx>=0?cols[typeIx]:"").toLowerCase();
+    const kind: "income"|"expense"=creditIx>=0&&cols[creditIx]?"income":debitIx>=0&&cols[debitIx]?"expense":/credito|credit|entrada|receita/.test(kindText)?"income":"expense";
+    if(/^-/.test(cols[amountIx].trim()))rows.push({date,description:cols[descIx],amount,kind:"expense"});
+    else rows.push({date,description:cols[descIx],amount,kind});
+  }
+  return rows;
+};
+
 type CashflowMonth = { month:Date; income:number; expenses:number; recurring:number; debts:number; invoices:number; projectedOutflow:number; result:number; details:Array<{id:string;title:string;dueOn:string;amount:number;kind:string}> };
 
 const money = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -116,7 +157,12 @@ export default function App() {
   const [budgetAmount,setBudgetAmount]=useState("");
   const [budgetNotes,setBudgetNotes]=useState("");
   const [selectedMonth, setSelectedMonth] = useState(() => monthStart(new Date()));
-  const [activeView, setActiveView] = useState<"overview" | "transactions" | "accounts" | "categories" | "cards" | "debts" | "budget" | "recurring" | "cashflow" | "planning" | "reports" | "alerts">("overview");
+  const [activeView, setActiveView] = useState<"overview" | "transactions" | "accounts" | "categories" | "cards" | "debts" | "budget" | "recurring" | "cashflow" | "planning" | "reports" | "alerts" | "import">("overview");
+  const [bankImportRows,setBankImportRows]=useState<BankImportRow[]>([]);
+  const [bankImportFile,setBankImportFile]=useState("");
+  const [bankImportAccount,setBankImportAccount]=useState("");
+  const [bankImportLoading,setBankImportLoading]=useState(false);
+  const [bankImportError,setBankImportError]=useState("");
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [editingSettingId, setEditingSettingId] = useState<string | null>(null);
   const [showSettingForm, setShowSettingForm] = useState(false);
@@ -734,6 +780,38 @@ export default function App() {
   const registerPayment=async(e:FormEvent)=>{e.preventDefault();if(!client||!family?.id||!paymentInvoiceId)return;const amount=Number(paymentAmount.replace(",","."));if(!Number.isFinite(amount)||amount<=0){setError("Informe um pagamento maior que zero.");return;}const invoice=invoices.find(x=>x.id===paymentInvoiceId);if(invoice&&amount>invoice.outstanding+0.009){setError("O pagamento não pode ser maior que o saldo em aberto.");return;}setBusy(true);setError("");setMessage("");const res=await client.from("credit_card_invoice_payments").insert({family_id:family.id,invoice_id:paymentInvoiceId,amount,paid_on:paymentDate,account_id:paymentAccount||null});if(res.error)setError(res.error.message);else{setPaymentInvoiceId(null);setPaymentAmount("");await refreshCardData();setMessage("Pagamento registrado.");}setBusy(false);};
   const registerCharge=async(e:FormEvent)=>{e.preventDefault();if(!client||!family?.id||!chargeInvoiceId)return;const amount=Number(chargeAmount.replace(",","."));if(!Number.isFinite(amount)||amount<=0||!chargeDescription.trim()){setError("Informe descrição e valor maior que zero.");return;}setBusy(true);setError("");setMessage("");const res=await client.from("invoice_charges").insert({family_id:family.id,invoice_id:chargeInvoiceId,charge_type:chargeType,description:chargeDescription.trim(),amount,charged_on:chargeDate});if(res.error)setError(res.error.message);else{setChargeInvoiceId(null);setChargeAmount("");setChargeDescription("");await refreshCardData();setMessage("Encargo adicionado à fatura.");}setBusy(false);};
 
+
+  const handleBankStatementFile=async(file:File|null)=>{
+    if(!file)return;setBankImportLoading(true);setBankImportError("");setBankImportRows([]);setBankImportFile(file.name);
+    try{
+      const ext=file.name.toLowerCase().endsWith(".ofx")?"ofx":file.name.toLowerCase().endsWith(".csv")?"csv":"";
+      if(!ext)throw new Error("Formato não suportado. Selecione um arquivo .OFX ou .CSV.");
+      const parsed=parseBankStatement(await file.text(),ext);
+      if(!parsed.length)throw new Error("Nenhuma movimentação válida foi encontrada no arquivo.");
+      if(parsed.length>2000)throw new Error("O arquivo contém mais de 2.000 movimentações. Divida o extrato em períodos menores.");
+      const min=parsed.reduce((a,b)=>a.date<b.date?a:b).date,max=parsed.reduce((a,b)=>a.date>b.date?a:b).date;
+      const existing=await client!.from("transactions").select("id,description,amount,occurred_on,kind").eq("family_id",family!.id).gte("occurred_on",min).lte("occurred_on",max);
+      if(existing.error)throw existing.error;
+      const rows:BankImportRow[]=parsed.map((row,index)=>({...row,id:"bank-"+index,category_id:null,account_id:bankImportAccount,duplicate:(existing.data??[]).some(t=>t.occurred_on===row.date&&Number(t.amount)===row.amount&&t.kind===row.kind&&normalizeImportText(t.description)===normalizeImportText(row.description))}));
+      setBankImportRows(rows);
+    }catch(e){setBankImportError(e instanceof Error?e.message:"Não foi possível ler o extrato.");}
+    finally{setBankImportLoading(false);}
+  };
+  const updateBankImportRow=(id:string,patch:Partial<BankImportRow>)=>setBankImportRows(rows=>rows.map(row=>row.id===id?{...row,...patch}:row));
+  const confirmBankImport=async()=>{
+    if(!client||!family?.id||!session?.user?.id)return;
+    const selected=bankImportRows.filter(row=>!row.duplicate);
+    if(!selected.length){setBankImportError("Não há movimentações novas para importar.");return;}
+    if(!bankImportAccount){setBankImportError("Selecione a conta bancária de destino.");return;}
+    if(selected.some(row=>!row.description.trim()||!Number.isFinite(row.amount)||row.amount<=0)){setBankImportError("Revise as descrições e os valores antes de importar.");return;}
+    setBusy(true);setBankImportError("");setMessage("");
+    const payload=selected.map(row=>({family_id:family.id,account_id:bankImportAccount,category_id:row.category_id,kind:row.kind,description:row.description.trim().slice(0,140),amount:row.amount,occurred_on:row.date,competence_month:row.date.slice(0,7)+"-01",notes:"Importado do extrato "+bankImportFile,created_by:session.user.id}));
+    const result=await client.from("transactions").insert(payload);
+    if(result.error)setBankImportError(result.error.message);
+    else{setMessage(selected.length+" movimentação(ões) importada(s).");setBankImportRows([]);setBankImportFile("");await refreshTransactions();}
+    setBusy(false);
+  };
+
   const resetSettingForm = () => { setShowSettingForm(false); setEditingSettingId(null); setSettingName(""); setSettingKind("expense"); setAccountType("checking"); setAccountInstitution(""); setAccountBalance("0"); };
   const refreshSettings = async () => {
     if (!client || !family?.id) return;
@@ -831,8 +909,8 @@ export default function App() {
   if(!family)return <main className="auth-shell"><section className="workspace-card"><header className="workspace-header"><div className="brand-mark"><Wallet size={25}/></div><div className="workspace-user"><strong>{session.user.user_metadata?.full_name||session.user.email}</strong><span>{session.user.email}</span></div><button className="icon-button" title="Sair" onClick={()=>client.auth.signOut()}><LogOut size={18}/></button></header><span className="eyebrow">PRIMEIRO ACESSO</span><h1>Vamos configurar sua família.</h1><p className="muted">Crie o espaço compartilhado ou informe o código de convite recebido.</p><form onSubmit={createFamily} className="form-stack"><label>Nome da família<input value={familyName} onChange={e=>setFamilyName(e.target.value)} required maxLength={80}/></label><button className="primary-button" disabled={busy}>Criar espaço familiar<ArrowRight size={17}/></button></form><div className="invite-divider"><span>OU</span></div><h3>Já recebeu um convite?</h3><form onSubmit={acceptInvite} className="form-stack"><label>Código do convite<input value={acceptToken} onChange={e=>setAcceptToken(e.target.value)} required placeholder="Cole o código recebido"/></label><button className="secondary-button" disabled={busy}>Aceitar convite</button></form>{message&&<p className="notice success">{message}</p>}{error&&<p className="notice error">{error}</p>}</section></main>;
 
   return <main className="dashboard-shell">
-    <aside className="sidebar"><div className="sidebar-brand"><div className="brand-mark"><Wallet size={23}/></div><div><strong>Finanças</strong><span>DA FAMÍLIA</span></div></div><div className="sidebar-family"><span>ESPAÇO FAMILIAR</span><strong>{family.name}</strong><small><CheckCircle2 size={13}/> Compartilhado</small></div><nav className="side-nav"><div className={"nav-item "+(activeView==="alerts"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("alerts")}><AlertCircle size={17}/> Alertas financeiros</div><div className={"nav-item "+(activeView==="overview"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("overview")}><Wallet size={17}/> Visão geral</div><div className={"nav-item "+(activeView==="transactions"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("transactions")}><ArrowDownLeft size={17}/> Receitas e despesas</div><div className={"nav-item "+(activeView==="accounts"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("accounts");resetSettingForm();}}><Wallet size={17}/> Contas bancárias</div><div className={"nav-item "+(activeView==="categories"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("categories");resetSettingForm();}}><ReceiptText size={17}/> Categorias</div><div className={"nav-item "+(activeView==="cards"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("cards");resetCardForm();setShowInvoiceForm(false);}}><CreditCard size={17}/> Cartões e faturas</div><div className={"nav-item "+(activeView==="debts"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("debts");resetDebtForm();setPaymentDebtId(null);void refreshDebtData().catch(e=>setError(e.message));}}><ReceiptText size={17}/> Dívidas e acordos</div><div className={"nav-item "+(activeView==="budget"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("budget");resetBudgetForm();void refreshBudgetData().catch(e=>setError(e.message));}}><PiggyBank size={17}/> Orçamento familiar</div><div className={"nav-item "+(activeView==="recurring"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("recurring");resetRecurringForm();}}><CalendarDays size={17}/> Contas recorrentes</div><div className={"nav-item "+(activeView==="cashflow"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("cashflow");void refreshCashflowData();}}><TrendingUp size={17}/> Fluxo de caixa</div><div className={"nav-item "+(activeView==="reports"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("reports")}><ReceiptText size={17}/> Relatórios</div><div className={"nav-item "+(activeView==="planning"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("planning");void refreshFinancialGoals();void refreshDebtData();}}><PiggyBank size={17}/> Planejamento 2027</div></nav><div className="sidebar-bottom"><div className="privacy-note"><ShieldCheck size={16}/><span>Seus dados são privados e visíveis apenas aos membros da família.</span></div><button className="logout-button" onClick={()=>client.auth.signOut()}><LogOut size={16}/> Sair da conta</button></div></aside>
-    <section className="dashboard-main"><header className="dashboard-topbar"><div><span className="eyebrow">PAINEL FINANCEIRO</span><h1>{activeView==="alerts"?"Alertas financeiros":activeView==="reports"?"Relatórios e fechamento":activeView==="planning"?"Planejamento financeiro":activeView==="cashflow"?"Fluxo de caixa":activeView==="recurring"?"Contas recorrentes":activeView==="budget"?"Orçamento familiar":activeView==="cards"?"Cartões e faturas":activeView==="debts"?"Dívidas e acordos":activeView==="transactions"?"Receitas e despesas":activeView==="accounts"?"Contas bancárias":activeView==="categories"?"Categorias":"Visão geral"}</h1></div><div className="top-user"><div className="avatar">{(session.user.user_metadata?.full_name||session.user.email||"F").slice(0,1).toUpperCase()}</div><div><strong>{session.user.user_metadata?.full_name||"Membro da família"}</strong><span>{session.user.email}</span></div><button className="icon-button" title="Sair" onClick={()=>client.auth.signOut()}><LogOut size={17}/></button></div></header>
+    <aside className="sidebar"><div className="sidebar-brand"><div className="brand-mark"><Wallet size={23}/></div><div><strong>Finanças</strong><span>DA FAMÍLIA</span></div></div><div className="sidebar-family"><span>ESPAÇO FAMILIAR</span><strong>{family.name}</strong><small><CheckCircle2 size={13}/> Compartilhado</small></div><nav className="side-nav"><div className={"nav-item "+(activeView==="alerts"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("alerts")}><AlertCircle size={17}/> Alertas financeiros</div><div className={"nav-item "+(activeView==="overview"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("overview")}><Wallet size={17}/> Visão geral</div><div className={"nav-item "+(activeView==="transactions"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("transactions")}><ArrowDownLeft size={17}/> Receitas e despesas</div><div className={"nav-item "+(activeView==="accounts"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("accounts");resetSettingForm();}}><Wallet size={17}/> Contas bancárias</div><div className={"nav-item "+(activeView==="categories"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("categories");resetSettingForm();}}><ReceiptText size={17}/> Categorias</div><div className={"nav-item "+(activeView==="cards"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("cards");resetCardForm();setShowInvoiceForm(false);}}><CreditCard size={17}/> Cartões e faturas</div><div className={"nav-item "+(activeView==="debts"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("debts");resetDebtForm();setPaymentDebtId(null);void refreshDebtData().catch(e=>setError(e.message));}}><ReceiptText size={17}/> Dívidas e acordos</div><div className={"nav-item "+(activeView==="budget"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("budget");resetBudgetForm();void refreshBudgetData().catch(e=>setError(e.message));}}><PiggyBank size={17}/> Orçamento familiar</div><div className={"nav-item "+(activeView==="recurring"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("recurring");resetRecurringForm();}}><CalendarDays size={17}/> Contas recorrentes</div><div className={"nav-item "+(activeView==="cashflow"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("cashflow");void refreshCashflowData();}}><TrendingUp size={17}/> Fluxo de caixa</div><div className={"nav-item "+(activeView==="reports"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("reports")}><ReceiptText size={17}/> Relatórios</div><div className={"nav-item "+(activeView==="import"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("import");setBankImportError("");}}><ArrowDownLeft size={17}/> Importar extrato</div><div className={"nav-item "+(activeView==="planning"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("planning");void refreshFinancialGoals();void refreshDebtData();}}><PiggyBank size={17}/> Planejamento 2027</div></nav><div className="sidebar-bottom"><div className="privacy-note"><ShieldCheck size={16}/><span>Seus dados são privados e visíveis apenas aos membros da família.</span></div><button className="logout-button" onClick={()=>client.auth.signOut()}><LogOut size={16}/> Sair da conta</button></div></aside>
+    <section className="dashboard-main"><header className="dashboard-topbar"><div><span className="eyebrow">PAINEL FINANCEIRO</span><h1>{activeView==="alerts"?"Alertas financeiros":activeView==="import"?"Importar extrato bancário":activeView==="reports"?"Relatórios e fechamento":activeView==="planning"?"Planejamento financeiro":activeView==="cashflow"?"Fluxo de caixa":activeView==="recurring"?"Contas recorrentes":activeView==="budget"?"Orçamento familiar":activeView==="cards"?"Cartões e faturas":activeView==="debts"?"Dívidas e acordos":activeView==="transactions"?"Receitas e despesas":activeView==="accounts"?"Contas bancárias":activeView==="categories"?"Categorias":"Visão geral"}</h1></div><div className="top-user"><div className="avatar">{(session.user.user_metadata?.full_name||session.user.email||"F").slice(0,1).toUpperCase()}</div><div><strong>{session.user.user_metadata?.full_name||"Membro da família"}</strong><span>{session.user.email}</span></div><button className="icon-button" title="Sair" onClick={()=>client.auth.signOut()}><LogOut size={17}/></button></div></header>
       <div className="dashboard-content"><div className="welcome-row"><div><h2>Olá, {(session.user.user_metadata?.full_name||"bem-vindo").split(" ")[0]} 👋</h2><p>Acompanhe a saúde financeira da família em um só lugar.</p></div><div className="month-select"><CalendarDays size={16}/><input aria-label="Mês de referência" type="month" value={selectedMonth.getFullYear()+"-"+String(selectedMonth.getMonth()+1).padStart(2,"0")} onChange={(e)=>{const parts=e.target.value.split("-").map(Number);if(parts[0]&&parts[1])setSelectedMonth(new Date(parts[0],parts[1]-1,1));}}/></div></div>
       {activeView === "alerts" ? <section className="transactions-module alerts-module">
         <div className="module-heading"><div><h2>Central de alertas financeiros</h2><p>Vencimentos, parcelas e limites que merecem atenção. Os alertas são calculados com os dados atuais da família.</p></div><button className="secondary-button" onClick={()=>void refreshAlertsData()} disabled={alertsLoading}><RefreshCw size={15}/> Atualizar alertas</button></div>
