@@ -299,7 +299,7 @@ export default function App() {
         const days=Math.round((new Date(invoice.due_on+"T12:00:00").getTime()-today.getTime())/86400000);
         if(days<=14)addDateAlert("invoice-"+invoice.id,(cardNames.get(invoice.credit_card_id)??"Cartão")+" · Fatura em aberto",days<0?"Fatura vencida":"Vencimento em "+days+" dia(s)",invoice.due_on,outstanding,"Fatura de cartão");
       }
-      const expenses=txResult.data??[];
+      const expenses=(txResult.data??[]).filter(t=>t.kind==="expense");
       const categoryResult=await client.from("categories").select("id,name").eq("family_id",family.id);
       if(categoryResult.error)throw categoryResult.error;
       const categoryNames=new Map((categoryResult.data??[]).map(cat=>[cat.id,cat.name]));
