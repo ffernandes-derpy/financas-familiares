@@ -284,3 +284,18 @@
 .import-new{background:#e8f5ee;color:#28764f}
 .bank-import-table .text-button{display:block;padding:5px 0;font-size:10px}
 @media(max-width:760px){.bank-import-table .transaction-row{grid-template-columns:1fr 1fr}.bank-import-table .transaction-description{grid-column:1/-1}.bank-import-module .module-heading{align-items:flex-start;flex-direction:column}}
+
+/* Revisão assistida da importação bancária */
+.bank-import-module{gap:16px}
+.bank-import-module .transaction-form{padding:18px}
+.bank-import-table .transaction-row{grid-template-columns:minmax(170px,1.8fr) minmax(90px,.65fr) minmax(130px,1fr) minmax(150px,1fr);gap:10px;align-items:center}
+.bank-import-table .transaction-row select,.bank-import-table .transaction-row input{min-width:0;width:100%;padding:8px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text-primary)}
+.bank-import-table .transaction-description{display:grid;gap:4px;min-width:0}
+.bank-import-table .transaction-description strong{overflow-wrap:anywhere}
+.bank-import-table .transaction-description small{font-size:10px;color:var(--text-secondary)}
+.import-value-status{display:grid;grid-template-columns:minmax(80px,1fr) auto;align-items:center;gap:5px}
+.import-value-status .text-button{grid-column:1/-1;justify-self:start;padding:2px 0}
+.import-duplicate,.import-new{display:inline-block;font-size:10px;font-weight:700;padding:5px 8px;border-radius:20px;white-space:nowrap}
+.import-duplicate{background:#fff2df;color:#94621c}
+.import-new{background:#e8f5ee;color:#28764f}
+@media(max-width:760px){.bank-import-table .transaction-row{grid-template-columns:1fr 1fr}.bank-import-table .transaction-description{grid-column:1/-1}.bank-import-module .module-heading{align-items:flex-start;flex-direction:column}}
