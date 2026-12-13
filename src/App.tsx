@@ -224,15 +224,18 @@ export default function App() {
     const horizon=new Date(today.getFullYear(),today.getMonth()+2,0);
     const from=isoDate(monthStartDate),until=isoDate(horizon);
     try{
-      const [billResult,occResult,debtResult,invoiceResult,budgetResult,txResult]=await Promise.all([
+      const [billResult,occResult,debtResult,invoiceResult,budgetResult,txResult,goalResult,goalDebtPaymentsResult,goalInvoicePaymentsResult]=await Promise.all([
         client.from("recurring_bills").select("id,description,amount,due_day,active,start_date,end_date,frequency").eq("family_id",family.id).eq("active",true),
         client.from("recurring_bill_occurrences").select("recurring_bill_id,due_on,paid_on").eq("family_id",family.id).gte("due_on",from).lte("due_on",until),
         client.from("debts").select("id,creditor,description,monthly_amount,due_day,start_date,end_date,active").eq("family_id",family.id).eq("active",true),
         client.from("credit_card_invoices").select("id,credit_card_id,original_amount,due_on,reference_month").eq("family_id",family.id).lte("due_on",until),
         client.from("monthly_budgets").select("id,category_id,planned_amount").eq("family_id",family.id).eq("reference_month",from),
-        client.from("transactions").select("id,kind,amount,occurred_on,category_id").eq("family_id",family.id).eq("kind","expense").gte("occurred_on",from).lte("occurred_on",isoDate(today))
+        client.from("transactions").select("id,kind,amount,occurred_on,category_id").eq("family_id",family.id).in("kind",["income","expense"]).gte("occurred_on",from).lte("occurred_on",isoDate(today)),
+        client.from("financial_goals").select("id,goal_name,goal_type,target_amount,category_id").eq("family_id",family.id).eq("target_month",from),
+        client.from("debt_payments").select("amount,paid_on").eq("family_id",family.id).gte("paid_on",from).lte("paid_on",isoDate(today)),
+        client.from("credit_card_invoice_payments").select("amount,paid_on").eq("family_id",family.id).gte("paid_on",from).lte("paid_on",isoDate(today))
       ]);
-      const failed=[billResult,occResult,debtResult,invoiceResult,budgetResult,txResult].find(x=>x.error);
+      const failed=[billResult,occResult,debtResult,invoiceResult,budgetResult,txResult,goalResult,goalDebtPaymentsResult,goalInvoicePaymentsResult].find(x=>x.error);
       if(failed?.error)throw failed.error;
       const alerts:FinancialAlert[]=[];
       const occurrenceRows=occResult.data??[];
@@ -307,6 +310,26 @@ export default function App() {
         if(pct>=80){
           const name=categoryNames.get(budget.category_id)??"Categoria";
           alerts.push({id:"budget-"+budget.id,title:"Orçamento: "+name,description:pct>=100?"Limite mensal ultrapassado":"Atenção: "+Math.round(pct)+"% do limite utilizado",dueOn:null,amount:spent,severity:"warning",source:"Orçamento familiar"});
+        }
+      }
+      const goalTransactions=txResult.data??[];
+      const incomeTotal=goalTransactions.filter(t=>t.kind==="income").reduce((sum,t)=>sum+Number(t.amount),0);
+      const expenseTotal=goalTransactions.filter(t=>t.kind==="expense").reduce((sum,t)=>sum+Number(t.amount),0);
+      const debtGoalTotal=(goalDebtPaymentsResult.data??[]).reduce((sum,p)=>sum+Number(p.amount),0);
+      const invoiceGoalTotal=(goalInvoicePaymentsResult.data??[]).reduce((sum,p)=>sum+Number(p.amount),0);
+      const savingsActual=Math.max(0,incomeTotal-expenseTotal-debtGoalTotal-invoiceGoalTotal);
+      const dayOfMonth=today.getDate();
+      for(const goal of goalResult.data??[]){
+        const target=Number(goal.target_amount);
+        const actual=goal.goal_type==="savings"?savingsActual:goal.goal_type==="debt_payment"?debtGoalTotal:goalTransactions.filter(t=>t.kind==="expense"&&goal.category_id&&t.category_id===goal.category_id).reduce((sum,t)=>sum+Number(t.amount),0);
+        const ratio=target>0?actual/target:0;
+        const name=goal.goal_name;
+        if(ratio>=1){
+          alerts.push({id:"goal-"+goal.id,title:"Meta concluída: "+name,description:"O valor-alvo mensal foi alcançado.",dueOn:null,amount:actual,severity:"warning",source:"Meta financeira"});
+        }else if(goal.goal_type==="spending_limit"&&ratio>=0.8){
+          alerts.push({id:"goal-"+goal.id,title:"Meta próxima do limite: "+name,description:"Já foram utilizados "+Math.round(ratio*100)+"% do limite.",dueOn:null,amount:actual,severity:"warning",source:"Meta financeira"});
+        }else if((goal.goal_type==="savings"||goal.goal_type==="debt_payment")&&dayOfMonth>=20&&ratio<0.7){
+          alerts.push({id:"goal-"+goal.id,title:"Meta em risco: "+name,description:"O realizado está abaixo de 70% do objetivo nesta altura do mês.",dueOn:null,amount:actual,severity:"warning",source:"Meta financeira"});
         }
       }
       const severityRank={overdue:0,warning:1,upcoming:2};
@@ -820,7 +843,7 @@ export default function App() {
             <article className="metric-card"><div className="metric-label">PRÓXIMOS VENCIMENTOS</div><strong>{financialAlerts.filter(a=>a.severity==="upcoming").length}</strong><small>Nos próximos 14 dias</small></article>
             <article className="metric-card"><div className="metric-label">AVISOS DE ORÇAMENTO</div><strong>{financialAlerts.filter(a=>a.source==="Orçamento familiar").length}</strong><small>Limites a partir de 80% utilizados</small></article>
           </div>
-          <div className="panel module-list"><div className="panel-heading"><div><h3>O que precisa de atenção</h3><p>Compromissos vencidos ou com vencimento nos próximos 14 dias e orçamento do mês atual.</p></div><strong>{financialAlerts.length} alerta(s)</strong></div>
+          <div className="panel module-list"><div className="panel-heading"><div><h3>O que precisa de atenção</h3><p>Compromissos vencidos ou com vencimento nos próximos 14 dias, orçamento e metas do mês atual.</p></div><strong>{financialAlerts.length} alerta(s)</strong></div>
             {financialAlerts.length?financialAlerts.map(alert=><div className={"alert-row "+alert.severity} key={alert.id}><div className="alert-icon"><AlertCircle size={18}/></div><div className="alert-copy"><strong>{alert.title}</strong><span>{alert.description} · {alert.source}{alert.dueOn?" · "+dateBR(alert.dueOn):""}</span></div><b>{money(alert.amount)}</b></div>):<div className="empty-state"><div className="empty-icon"><CheckCircle2 size={22}/></div><strong>Nenhum alerta financeiro encontrado</strong><p>Não há vencimentos próximos ou atrasados, nem limites de orçamento acima de 80% com os dados cadastrados.</p></div>}
           </div>
           <p className="form-hint">Os alertas são atualizados ao abrir esta tela ou selecionar “Atualizar alertas”. Eles não substituem a confirmação de pagamento no banco e não enviam notificações por e-mail ou push.</p>
