@@ -28,6 +28,7 @@ type CashflowSource = {
   occurrences: Array<{recurring_bill_id:string;due_on:string;amount:number|string}>;
 };
 type ReportData = { transactions:Transaction[]; budgets:Array<{reference_month:string;planned_amount:number|string}>; debtPayments:Array<{amount:number|string;paid_on:string}>; invoicePayments:Array<{amount:number|string;paid_on:string}>; charges:Array<{amount:number|string;charged_on:string}> };
+type FinancialAlert = { id:string; title:string; description:string; dueOn:string|null; amount:number; severity:"overdue"|"upcoming"|"warning"; source:string };
 type CashflowMonth = { month:Date; income:number; expenses:number; recurring:number; debts:number; invoices:number; projectedOutflow:number; result:number; details:Array<{id:string;title:string;dueOn:string;amount:number;kind:string}> };
 
 const money = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -73,6 +74,9 @@ export default function App() {
   const [reportData,setReportData]=useState<ReportData|null>(null);
   const [reportLoading,setReportLoading]=useState(false);
   const [reportError,setReportError]=useState("");
+  const [financialAlerts,setFinancialAlerts]=useState<FinancialAlert[]>([]);
+  const [alertsLoading,setAlertsLoading]=useState(false);
+  const [alertsError,setAlertsError]=useState("");
   const [cashflowError,setCashflowError]=useState("");
   const [financialGoals,setFinancialGoals]=useState<FinancialGoal[]>([]); const [goalProgress,setGoalProgress]=useState<Record<string,number>>({}); const [editingGoalId,setEditingGoalId]=useState<string|null>(null); const [goalCategoryId,setGoalCategoryId]=useState("");
   const [goalName,setGoalName]=useState(""); const [goalType,setGoalType]=useState<FinancialGoal["goal_type"]>("savings"); const [goalAmount,setGoalAmount]=useState(""); const [goalNotes,setGoalNotes]=useState(""); const [showGoalForm,setShowGoalForm]=useState(false);
@@ -112,7 +116,7 @@ export default function App() {
   const [budgetAmount,setBudgetAmount]=useState("");
   const [budgetNotes,setBudgetNotes]=useState("");
   const [selectedMonth, setSelectedMonth] = useState(() => monthStart(new Date()));
-  const [activeView, setActiveView] = useState<"overview" | "transactions" | "accounts" | "categories" | "cards" | "debts" | "budget" | "recurring" | "cashflow" | "planning" | "reports">("overview");
+  const [activeView, setActiveView] = useState<"overview" | "transactions" | "accounts" | "categories" | "cards" | "debts" | "budget" | "recurring" | "cashflow" | "planning" | "reports" | "alerts">("overview");
   const [accounts, setAccounts] = useState<Account[]>([]);
   const [editingSettingId, setEditingSettingId] = useState<string | null>(null);
   const [showSettingForm, setShowSettingForm] = useState(false);
@@ -211,6 +215,107 @@ export default function App() {
     void loadDashboard();
     return () => { alive = false; };
   }, [client,family?.id,selectedMonth]);
+
+  const refreshAlertsData=async()=>{
+    if(!client||!family?.id)return;
+    setAlertsLoading(true);setAlertsError("");
+    const today=new Date();today.setHours(0,0,0,0);
+    const monthStartDate=new Date(today.getFullYear(),today.getMonth(),1);
+    const horizon=new Date(today.getFullYear(),today.getMonth()+2,0);
+    const from=isoDate(monthStartDate),until=isoDate(horizon);
+    try{
+      const [billResult,occResult,debtResult,invoiceResult,budgetResult,txResult]=await Promise.all([
+        client.from("recurring_bills").select("id,description,amount,due_day,active,start_date,end_date,frequency").eq("family_id",family.id).eq("active",true),
+        client.from("recurring_bill_occurrences").select("recurring_bill_id,due_on,paid_on").eq("family_id",family.id).gte("due_on",from).lte("due_on",until),
+        client.from("debts").select("id,creditor,description,monthly_amount,due_day,start_date,end_date,active").eq("family_id",family.id).eq("active",true),
+        client.from("credit_card_invoices").select("id,credit_card_id,original_amount,due_on,reference_month").eq("family_id",family.id).lte("due_on",until),
+        client.from("monthly_budgets").select("id,category_id,planned_amount").eq("family_id",family.id).eq("reference_month",from),
+        client.from("transactions").select("id,kind,amount,occurred_on,category_id").eq("family_id",family.id).eq("kind","expense").gte("occurred_on",from).lte("occurred_on",isoDate(today))
+      ]);
+      const failed=[billResult,occResult,debtResult,invoiceResult,budgetResult,txResult].find(x=>x.error);
+      if(failed?.error)throw failed.error;
+      const alerts:FinancialAlert[]=[];
+      const occurrenceRows=occResult.data??[];
+      const addDateAlert=(id:string,title:string,description:string,dueOn:string,amount:number,source:string)=>{
+        const due=new Date(dueOn+"T12:00:00");const days=Math.round((due.getTime()-today.getTime())/86400000);
+        alerts.push({id,title,description,dueOn,amount,severity:days<0?"overdue":"upcoming",source});
+      };
+      const bills=(billResult.data??[]) as Array<Pick<RecurringBill,"id"|"description"|"amount"|"due_day"|"active"|"start_date"|"end_date"|"frequency">>;
+      for(const bill of bills){
+        for(let offset=0;offset<2;offset++){
+          const month=new Date(today.getFullYear(),today.getMonth()+offset,1);
+          const due=recurringDueDate(bill as RecurringBill,month);
+          if(!due||due>until||due<from)continue;
+          if(occurrenceRows.some(o=>o.recurring_bill_id===bill.id&&o.due_on===due))continue;
+          const days=Math.round((new Date(due+"T12:00:00").getTime()-today.getTime())/86400000);
+          if(days<=14)addDateAlert("bill-"+bill.id+"-"+due,bill.description,"Conta recorrente · "+(days<0?"Vencida":"Vence em "+days+" dia(s)"),due,Number(bill.amount),"Conta recorrente");
+        }
+      }
+      const debtRows=debtResult.data??[];
+      const debtIds=debtRows.map(d=>d.id);
+      let debtPaymentsRows:Array<{debt_id:string;amount:number|string;paid_on:string}>=[];
+      if(debtIds.length){
+        const paymentResult=await client.from("debt_payments").select("debt_id,amount,paid_on").eq("family_id",family.id).in("debt_id",debtIds).gte("paid_on",from).lte("paid_on",until);
+        if(paymentResult.error)throw paymentResult.error;
+        debtPaymentsRows=paymentResult.data??[];
+      }
+      for(const debt of debtRows){
+        if(!debt.due_day||!debt.monthly_amount||Number(debt.monthly_amount)<=0)continue;
+        for(let offset=0;offset<2;offset++){
+          const month=new Date(today.getFullYear(),today.getMonth()+offset,1);
+          const last=new Date(month.getFullYear(),month.getMonth()+1,0).getDate();
+          const due=isoDate(new Date(month.getFullYear(),month.getMonth(),Math.min(Number(debt.due_day),last)));
+          if(due<from||due>until||(debt.start_date&&due<debt.start_date)||(debt.end_date&&due>debt.end_date))continue;
+          const monthKey=due.slice(0,7);
+          const paid=debtPaymentsRows.filter(p=>p.debt_id===debt.id&&p.paid_on.slice(0,7)===monthKey).reduce((sum,p)=>sum+Number(p.amount),0);
+          const outstanding=Math.max(0,Number(debt.monthly_amount)-paid);
+          const days=Math.round((new Date(due+"T12:00:00").getTime()-today.getTime())/86400000);
+          if(outstanding>0&&days<=14)addDateAlert("debt-"+debt.id+"-"+monthKey,debt.creditor+" · "+debt.description,"Parcela mensal "+(days<0?"em atraso":"com vencimento próximo"),due,outstanding,"Dívida / acordo");
+        }
+      }
+      const invoiceRows=invoiceResult.data??[];
+      const invoiceIds=invoiceRows.map(i=>i.id);
+      let chargeRows:Array<{invoice_id:string;amount:number|string}>=[];
+      let invoicePaymentRows:Array<{invoice_id:string;amount:number|string}>=[];
+      if(invoiceIds.length){
+        const [chargeResult,paymentResult]=await Promise.all([
+          client.from("invoice_charges").select("invoice_id,amount").eq("family_id",family.id).in("invoice_id",invoiceIds),
+          client.from("credit_card_invoice_payments").select("invoice_id,amount").eq("family_id",family.id).in("invoice_id",invoiceIds)
+        ]);
+        if(chargeResult.error)throw chargeResult.error;if(paymentResult.error)throw paymentResult.error;
+        chargeRows=chargeResult.data??[];invoicePaymentRows=paymentResult.data??[];
+      }
+      const cardsResult=await client.from("credit_cards").select("id,name").eq("family_id",family.id);
+      if(cardsResult.error)throw cardsResult.error;
+      const cardNames=new Map((cardsResult.data??[]).map(card=>[card.id,card.name]));
+      for(const invoice of invoiceRows){
+        const charges=chargeRows.filter(x=>x.invoice_id===invoice.id).reduce((sum,x)=>sum+Number(x.amount),0);
+        const paid=invoicePaymentRows.filter(x=>x.invoice_id===invoice.id).reduce((sum,x)=>sum+Number(x.amount),0);
+        const outstanding=Math.max(0,Number(invoice.original_amount)+charges-paid);
+        if(outstanding<=0)continue;
+        const days=Math.round((new Date(invoice.due_on+"T12:00:00").getTime()-today.getTime())/86400000);
+        if(days<=14)addDateAlert("invoice-"+invoice.id,(cardNames.get(invoice.credit_card_id)??"Cartão")+" · Fatura em aberto",days<0?"Fatura vencida":"Vencimento em "+days+" dia(s)",invoice.due_on,outstanding,"Fatura de cartão");
+      }
+      const expenses=txResult.data??[];
+      const categoryResult=await client.from("categories").select("id,name").eq("family_id",family.id);
+      if(categoryResult.error)throw categoryResult.error;
+      const categoryNames=new Map((categoryResult.data??[]).map(cat=>[cat.id,cat.name]));
+      for(const budget of budgetResult.data??[]){
+        const planned=Number(budget.planned_amount);
+        const spent=expenses.filter(t=>t.category_id===budget.category_id).reduce((sum,t)=>sum+Number(t.amount),0);
+        const pct=planned>0?spent/planned*100:0;
+        if(pct>=80){
+          const name=categoryNames.get(budget.category_id)??"Categoria";
+          alerts.push({id:"budget-"+budget.id,title:"Orçamento: "+name,description:pct>=100?"Limite mensal ultrapassado":"Atenção: "+Math.round(pct)+"% do limite utilizado",dueOn:null,amount:spent,severity:pct>=100?"overdue":"warning",source:"Orçamento familiar"});
+        }
+      }
+      const severityRank={overdue:0,warning:1,upcoming:2};
+      alerts.sort((a,b)=>severityRank[a.severity]-severityRank[b.severity]||(a.dueOn??"9999").localeCompare(b.dueOn??"9999"));
+      setFinancialAlerts(alerts);
+    }catch(e){setAlertsError(e instanceof Error?e.message:"Não foi possível carregar os alertas financeiros.");}
+    finally{setAlertsLoading(false);}
+  };
+  useEffect(()=>{if(activeView==="alerts")void refreshAlertsData();},[activeView,family?.id]);
 
   const refreshReportData=async()=>{
     if(!client||!family?.id)return;
@@ -703,10 +808,24 @@ export default function App() {
   if(!family)return <main className="auth-shell"><section className="workspace-card"><header className="workspace-header"><div className="brand-mark"><Wallet size={25}/></div><div className="workspace-user"><strong>{session.user.user_metadata?.full_name||session.user.email}</strong><span>{session.user.email}</span></div><button className="icon-button" title="Sair" onClick={()=>client.auth.signOut()}><LogOut size={18}/></button></header><span className="eyebrow">PRIMEIRO ACESSO</span><h1>Vamos configurar sua família.</h1><p className="muted">Crie o espaço compartilhado ou informe o código de convite recebido.</p><form onSubmit={createFamily} className="form-stack"><label>Nome da família<input value={familyName} onChange={e=>setFamilyName(e.target.value)} required maxLength={80}/></label><button className="primary-button" disabled={busy}>Criar espaço familiar<ArrowRight size={17}/></button></form><div className="invite-divider"><span>OU</span></div><h3>Já recebeu um convite?</h3><form onSubmit={acceptInvite} className="form-stack"><label>Código do convite<input value={acceptToken} onChange={e=>setAcceptToken(e.target.value)} required placeholder="Cole o código recebido"/></label><button className="secondary-button" disabled={busy}>Aceitar convite</button></form>{message&&<p className="notice success">{message}</p>}{error&&<p className="notice error">{error}</p>}</section></main>;
 
   return <main className="dashboard-shell">
-    <aside className="sidebar"><div className="sidebar-brand"><div className="brand-mark"><Wallet size={23}/></div><div><strong>Finanças</strong><span>DA FAMÍLIA</span></div></div><div className="sidebar-family"><span>ESPAÇO FAMILIAR</span><strong>{family.name}</strong><small><CheckCircle2 size={13}/> Compartilhado</small></div><nav className="side-nav"><div className={"nav-item "+(activeView==="overview"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("overview")}><Wallet size={17}/> Visão geral</div><div className={"nav-item "+(activeView==="transactions"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("transactions")}><ArrowDownLeft size={17}/> Receitas e despesas</div><div className={"nav-item "+(activeView==="accounts"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("accounts");resetSettingForm();}}><Wallet size={17}/> Contas bancárias</div><div className={"nav-item "+(activeView==="categories"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("categories");resetSettingForm();}}><ReceiptText size={17}/> Categorias</div><div className={"nav-item "+(activeView==="cards"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("cards");resetCardForm();setShowInvoiceForm(false);}}><CreditCard size={17}/> Cartões e faturas</div><div className={"nav-item "+(activeView==="debts"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("debts");resetDebtForm();setPaymentDebtId(null);void refreshDebtData().catch(e=>setError(e.message));}}><ReceiptText size={17}/> Dívidas e acordos</div><div className={"nav-item "+(activeView==="budget"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("budget");resetBudgetForm();void refreshBudgetData().catch(e=>setError(e.message));}}><PiggyBank size={17}/> Orçamento familiar</div><div className={"nav-item "+(activeView==="recurring"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("recurring");resetRecurringForm();}}><CalendarDays size={17}/> Contas recorrentes</div><div className={"nav-item "+(activeView==="cashflow"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("cashflow");void refreshCashflowData();}}><TrendingUp size={17}/> Fluxo de caixa</div><div className={"nav-item "+(activeView==="reports"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("reports")}><ReceiptText size={17}/> Relatórios</div><div className={"nav-item "+(activeView==="planning"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("planning");void refreshFinancialGoals();void refreshDebtData();}}><PiggyBank size={17}/> Planejamento 2027</div></nav><div className="sidebar-bottom"><div className="privacy-note"><ShieldCheck size={16}/><span>Seus dados são privados e visíveis apenas aos membros da família.</span></div><button className="logout-button" onClick={()=>client.auth.signOut()}><LogOut size={16}/> Sair da conta</button></div></aside>
-    <section className="dashboard-main"><header className="dashboard-topbar"><div><span className="eyebrow">PAINEL FINANCEIRO</span><h1>{activeView==="reports"?"Relatórios e fechamento":activeView==="planning"?"Planejamento financeiro":activeView==="cashflow"?"Fluxo de caixa":activeView==="recurring"?"Contas recorrentes":activeView==="budget"?"Orçamento familiar":activeView==="cards"?"Cartões e faturas":activeView==="debts"?"Dívidas e acordos":activeView==="transactions"?"Receitas e despesas":activeView==="accounts"?"Contas bancárias":activeView==="categories"?"Categorias":"Visão geral"}</h1></div><div className="top-user"><div className="avatar">{(session.user.user_metadata?.full_name||session.user.email||"F").slice(0,1).toUpperCase()}</div><div><strong>{session.user.user_metadata?.full_name||"Membro da família"}</strong><span>{session.user.email}</span></div><button className="icon-button" title="Sair" onClick={()=>client.auth.signOut()}><LogOut size={17}/></button></div></header>
+    <aside className="sidebar"><div className="sidebar-brand"><div className="brand-mark"><Wallet size={23}/></div><div><strong>Finanças</strong><span>DA FAMÍLIA</span></div></div><div className="sidebar-family"><span>ESPAÇO FAMILIAR</span><strong>{family.name}</strong><small><CheckCircle2 size={13}/> Compartilhado</small></div><nav className="side-nav"><div className={"nav-item "+(activeView==="alerts"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("alerts")}><AlertCircle size={17}/> Alertas financeiros</div><div className={"nav-item "+(activeView==="overview"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("overview")}><Wallet size={17}/> Visão geral</div><div className={"nav-item "+(activeView==="transactions"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("transactions")}><ArrowDownLeft size={17}/> Receitas e despesas</div><div className={"nav-item "+(activeView==="accounts"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("accounts");resetSettingForm();}}><Wallet size={17}/> Contas bancárias</div><div className={"nav-item "+(activeView==="categories"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("categories");resetSettingForm();}}><ReceiptText size={17}/> Categorias</div><div className={"nav-item "+(activeView==="cards"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("cards");resetCardForm();setShowInvoiceForm(false);}}><CreditCard size={17}/> Cartões e faturas</div><div className={"nav-item "+(activeView==="debts"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("debts");resetDebtForm();setPaymentDebtId(null);void refreshDebtData().catch(e=>setError(e.message));}}><ReceiptText size={17}/> Dívidas e acordos</div><div className={"nav-item "+(activeView==="budget"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("budget");resetBudgetForm();void refreshBudgetData().catch(e=>setError(e.message));}}><PiggyBank size={17}/> Orçamento familiar</div><div className={"nav-item "+(activeView==="recurring"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("recurring");resetRecurringForm();}}><CalendarDays size={17}/> Contas recorrentes</div><div className={"nav-item "+(activeView==="cashflow"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("cashflow");void refreshCashflowData();}}><TrendingUp size={17}/> Fluxo de caixa</div><div className={"nav-item "+(activeView==="reports"?"active":"")} role="button" tabIndex={0} onClick={()=>setActiveView("reports")}><ReceiptText size={17}/> Relatórios</div><div className={"nav-item "+(activeView==="planning"?"active":"")} role="button" tabIndex={0} onClick={()=>{setActiveView("planning");void refreshFinancialGoals();void refreshDebtData();}}><PiggyBank size={17}/> Planejamento 2027</div></nav><div className="sidebar-bottom"><div className="privacy-note"><ShieldCheck size={16}/><span>Seus dados são privados e visíveis apenas aos membros da família.</span></div><button className="logout-button" onClick={()=>client.auth.signOut()}><LogOut size={16}/> Sair da conta</button></div></aside>
+    <section className="dashboard-main"><header className="dashboard-topbar"><div><span className="eyebrow">PAINEL FINANCEIRO</span><h1>{activeView==="alerts"?"Alertas financeiros":activeView==="reports"?"Relatórios e fechamento":activeView==="planning"?"Planejamento financeiro":activeView==="cashflow"?"Fluxo de caixa":activeView==="recurring"?"Contas recorrentes":activeView==="budget"?"Orçamento familiar":activeView==="cards"?"Cartões e faturas":activeView==="debts"?"Dívidas e acordos":activeView==="transactions"?"Receitas e despesas":activeView==="accounts"?"Contas bancárias":activeView==="categories"?"Categorias":"Visão geral"}</h1></div><div className="top-user"><div className="avatar">{(session.user.user_metadata?.full_name||session.user.email||"F").slice(0,1).toUpperCase()}</div><div><strong>{session.user.user_metadata?.full_name||"Membro da família"}</strong><span>{session.user.email}</span></div><button className="icon-button" title="Sair" onClick={()=>client.auth.signOut()}><LogOut size={17}/></button></div></header>
       <div className="dashboard-content"><div className="welcome-row"><div><h2>Olá, {(session.user.user_metadata?.full_name||"bem-vindo").split(" ")[0]} 👋</h2><p>Acompanhe a saúde financeira da família em um só lugar.</p></div><div className="month-select"><CalendarDays size={16}/><input aria-label="Mês de referência" type="month" value={selectedMonth.getFullYear()+"-"+String(selectedMonth.getMonth()+1).padStart(2,"0")} onChange={(e)=>{const parts=e.target.value.split("-").map(Number);if(parts[0]&&parts[1])setSelectedMonth(new Date(parts[0],parts[1]-1,1));}}/></div></div>
-      {activeView === "reports" ? <section className="transactions-module reports-module">
+      {activeView === "alerts" ? <section className="transactions-module alerts-module">
+        <div className="module-heading"><div><h2>Central de alertas financeiros</h2><p>Vencimentos, parcelas e limites que merecem atenção. Os alertas são calculados com os dados atuais da família.</p></div><button className="secondary-button" onClick={()=>void refreshAlertsData()} disabled={alertsLoading}><RefreshCw size={15}/> Atualizar alertas</button></div>
+        {alertsError&&<p className="notice error">{alertsError}</p>}
+        {alertsLoading?<div className="dashboard-loading"><div className="spinner"/>Verificando compromissos financeiros...</div>:<>
+          <div className="metric-grid alerts-metrics">
+            <article className="metric-card"><div className="metric-label">ALERTAS EM ATRASO</div><strong className="negative-text">{financialAlerts.filter(a=>a.severity==="overdue").length}</strong><small>Precisam de atenção imediata</small></article>
+            <article className="metric-card"><div className="metric-label">PRÓXIMOS VENCIMENTOS</div><strong>{financialAlerts.filter(a=>a.severity==="upcoming").length}</strong><small>Nos próximos 14 dias</small></article>
+            <article className="metric-card"><div className="metric-label">AVISOS DE ORÇAMENTO</div><strong>{financialAlerts.filter(a=>a.source==="Orçamento familiar").length}</strong><small>Limites a partir de 80% utilizados</small></article>
+          </div>
+          <div className="panel module-list"><div className="panel-heading"><div><h3>O que precisa de atenção</h3><p>Compromissos em aberto até os próximos 60 dias e orçamento do mês atual.</p></div><strong>{financialAlerts.length} alerta(s)</strong></div>
+            {financialAlerts.length?financialAlerts.map(alert=><div className={"alert-row "+alert.severity} key={alert.id}><div className="alert-icon"><AlertCircle size={18}/></div><div className="alert-copy"><strong>{alert.title}</strong><span>{alert.description} · {alert.source}{alert.dueOn?" · "+dateBR(alert.dueOn):""}</span></div><b>{money(alert.amount)}</b></div>):<div className="empty-state"><div className="empty-icon"><CheckCircle2 size={22}/></div><strong>Nenhum alerta financeiro encontrado</strong><p>Não há vencimentos próximos ou atrasados, nem limites de orçamento acima de 80% com os dados cadastrados.</p></div>}
+          </div>
+          <p className="form-hint">Os alertas são atualizados ao abrir esta tela ou selecionar “Atualizar alertas”. Eles não substituem a confirmação de pagamento no banco e não enviam notificações por e-mail ou push.</p>
+        </>}
+      </section> : activeView === "reports" ? <section className="transactions-module reports-module">
         <div className="module-heading"><div><h2>Relatórios e fechamento mensal</h2><p>Consolidação anual das movimentações e compromissos financeiros registrados.</p></div><div className="report-actions"><label>Ano<select value={reportYear} onChange={e=>setReportYear(Number(e.target.value))}>{Array.from({length:8},(_,i)=>new Date().getFullYear()-3+i).map(y=><option key={y} value={y}>{y}</option>)}</select></label><button className="secondary-button" onClick={()=>void refreshReportData()} disabled={reportLoading}><RefreshCw size={15}/> Atualizar</button><button className="primary-button" onClick={exportAnnualReport} disabled={!reportData||reportLoading}>Exportar CSV</button></div></div>
         {reportError&&<p className="notice error">{reportError}</p>}
         {reportLoading?<div className="dashboard-loading"><div className="spinner"/>Consolidando dados do ano...</div>:reportData?<><div className="metric-grid report-metrics">
