@@ -938,7 +938,7 @@ export default function App() {
           </div>
           <div className="form-actions"><button type="button" className="secondary-button" onClick={()=>{setBankImportRows([]);setBankImportFile("");setBankImportError("");}}>Cancelar importação</button><button type="button" className="primary-button" onClick={()=>void confirmBankImport()} disabled={busy||!bankImportAccount||bankImportRows.every(r=>r.duplicate)}>{busy?"Importando...":"Confirmar "+bankImportRows.filter(r=>!r.duplicate).length+" lançamento(s)"}</button></div>
         </div>}
-      </section> : {activeView === "alerts" ? <section className="transactions-module alerts-module">
+      </section> : activeView === "alerts" ? <section className="transactions-module alerts-module">
         <div className="module-heading"><div><h2>Central de alertas financeiros</h2><p>Vencimentos, parcelas e limites que merecem atenção. Os alertas são calculados com os dados atuais da família.</p></div><button className="secondary-button" onClick={()=>void refreshAlertsData()} disabled={alertsLoading}><RefreshCw size={15}/> Atualizar alertas</button></div>
         {alertsError&&<p className="notice error">{alertsError}</p>}
         {alertsLoading?<div className="dashboard-loading"><div className="spinner"/>Verificando compromissos financeiros...</div>:<>
