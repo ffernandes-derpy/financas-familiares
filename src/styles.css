@@ -4,7 +4,7 @@
 
 /* Dashboard */
 .dashboard-shell{min-height:100vh;background:#f4f6f9;display:flex;color:#172638}
-.sidebar{width:254px;background:#172f4b;color:#fff;display:flex;flex-direction:column;padding:26px 18px;position:fixed;inset:0 auto 0 0;z-index:2}
+.sidebar{width:254px;background:#172f4b;color:#fff;display:flex;flex-direction:column;padding:26px 18px;position:fixed;inset:0 auto 0 0;z-index:2;overflow-y:auto;overscroll-behavior:contain}
 .sidebar-brand{display:flex;align-items:center;gap:11px;padding:0 8px 28px}
 .sidebar-brand .brand-mark{margin:0;background:#294765;color:#dceafa;width:43px;height:43px}
 .sidebar-brand div:last-child{display:grid;gap:2px}
