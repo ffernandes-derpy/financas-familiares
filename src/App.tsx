@@ -447,8 +447,9 @@ export default function App() {
       for(const bill of cashflowData.bills){
         const due=recurringDueDate(bill,month);
         if(!due)continue;
-        if(cashflowData.occurrences.some(x=>x.recurring_bill_id===bill.id&&x.due_on===due))continue;
-        const amount=Number(bill.amount);recurring+=amount;
+        const paid=cashflowData.occurrences.filter(x=>x.recurring_bill_id===bill.id&&x.due_on===due).reduce((sum,x)=>sum+Number(x.amount),0);
+        const amount=Math.max(0,Number(bill.amount)-paid);if(amount<=0.009)continue;recurring+=amount;
+        details.push({id:"bill-"+bill.id+"-"+due,title:bill.description,dueOn:due,amount,kind:paid>0?"Conta recorrente · parcial":"Conta recorrente"});
         details.push({id:"bill-"+bill.id+"-"+due,title:bill.description,dueOn:due,amount,kind:"Conta recorrente"});
       }
       for(const debt of cashflowData.debts){
