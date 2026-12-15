@@ -278,7 +278,7 @@ export default function App() {
         client.from("debts").select("id,creditor,description,monthly_amount,due_day,start_date,end_date,active").eq("family_id",family.id).eq("active",true),
         client.from("credit_card_invoices").select("id,credit_card_id,original_amount,due_on,reference_month").eq("family_id",family.id).lte("due_on",until),
         client.from("monthly_budgets").select("id,category_id,planned_amount").eq("family_id",family.id).eq("reference_month",from),
-        client.from("transactions").select("id,kind,amount,occurred_on,category_id").eq("family_id",family.id).in("kind",["income","expense"]).gte("occurred_on",from).lte("occurred_on",isoDate(today)),
+        client.from("transactions").select("id,kind,amount,occurred_on,category_id,notes").eq("family_id",family.id).in("kind",["income","expense"]).gte("occurred_on",from).lte("occurred_on",isoDate(today)),
         client.from("financial_goals").select("id,goal_name,goal_type,target_amount,category_id").eq("family_id",family.id).eq("target_month",from),
         client.from("debt_payments").select("amount,paid_on").eq("family_id",family.id).gte("paid_on",from).lte("paid_on",isoDate(today)),
         client.from("credit_card_invoice_payments").select("amount,paid_on").eq("family_id",family.id).gte("paid_on",from).lte("paid_on",isoDate(today))
