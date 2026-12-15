@@ -549,7 +549,7 @@ export default function App() {
     }
     setBusy(false);
   };
-  const refreshLinkedFinancialViews=async()=>{await Promise.all([refreshTransactions(),refreshRecurringData(),refreshCardData(),refreshCashflowData(),refreshReportData(),refreshAlertsData()]);};
+  const refreshLinkedFinancialViews=async()=>{await Promise.all([refreshTransactions(),refreshRecurringData(),refreshCardData(),refreshCashflowData(),refreshReportData(),refreshAlertsData(),refreshBudgetData()]);};
   const removeTransaction = async (id: string) => {
     if (!client || !family?.id || !window.confirm("Excluir este lançamento? Se estiver vinculado a uma conta recorrente ou fatura, o pagamento relacionado também será removido.")) return;
     setBusy(true); setError(""); setMessage("");
@@ -788,6 +788,7 @@ export default function App() {
     const cm=sum(charges),pm=sum(payments),cardRows=(cardResult.data??[]) as Card[],names=new Map(cardRows.map(x=>[x.id,x.name]));
     setCards(cardRows);setInvoicePaymentRows(payments.map(p=>{const invoice=rows.find(x=>x.id===p.invoice_id);return {...p,cardName:names.get(invoice?.credit_card_id??"")??"Cartão",reference_month:invoice?.reference_month??""};}).sort((a,b)=>b.paid_on.localeCompare(a.paid_on)));setInvoices(rows.map(x=>({...x,cardName:names.get(x.credit_card_id)??"Cartão",paidAmount:pm.get(x.id)??0,totalAmount:Number(x.original_amount)+(cm.get(x.id)??0),outstanding:Math.max(0,Number(x.original_amount)+(cm.get(x.id)??0)-(pm.get(x.id)??0))})).filter(x=>x.outstanding>0));
   };
+  useEffect(()=>{if(activeView==="cards")void refreshCardData().catch(e=>setError(e.message));},[activeView,family?.id]);
   const resetCardForm=()=>{setShowCardForm(false);setEditingCardId(null);setCardName("");setCardIssuer("");setCardLimit("");setCardClosingDay("");setCardDueDay("");setCardAccount("");};
   const editCard=(x:Card)=>{setEditingCardId(x.id);setCardName(x.name);setCardIssuer(x.issuer??"");setCardLimit(x.credit_limit==null?"":String(x.credit_limit));setCardClosingDay(x.closing_day==null?"":String(x.closing_day));setCardDueDay(x.due_day==null?"":String(x.due_day));setCardAccount(x.account_id??"");setShowCardForm(true);};
   const toggleCard=async(x:Card)=>{if(!client||!family?.id)return;setBusy(true);setError("");setMessage("");const r=await client.from("credit_cards").update({active:!x.active}).eq("id",x.id).eq("family_id",family.id);if(r.error)setError(r.error.message);else{await refreshCardData();setMessage(x.active?"Cartão arquivado.":"Cartão reativado.");}setBusy(false);};
