@@ -30,7 +30,7 @@ type CashflowSource = {
 };
 type ReportData = { transactions:Transaction[]; budgets:Array<{reference_month:string;planned_amount:number|string}>; debtPayments:Array<{amount:number|string;paid_on:string}>; invoicePayments:Array<{amount:number|string;paid_on:string}>; charges:Array<{amount:number|string;charged_on:string}> };
 type FinancialAlert = { id:string; title:string; description:string; dueOn:string|null; amount:number; severity:"overdue"|"upcoming"|"warning"; source:string };
-type PayableItem = { id:string; groupId:string; title:string; source:"Empréstimo"|"Fatura de cartão"|"Conta recorrente"; dueOn:string; total:number; paid:number; outstanding:number; status:"open" };
+type PayableItem = { id:string; groupId:string; title:string; source:"Empréstimo"|"Fatura de cartão"|"Conta recorrente"; dueOn:string; total:number; paid:number; outstanding:number; status:"open"|"paid" };
 
 type BankImportRow = { id:string; date:string; description:string; amount:number; kind:"income"|"expense"; category_id:string|null; duplicate:boolean; account_id:string };
 const normalizeImportText=(value:string)=>value.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]/g,"").slice(0,100);
