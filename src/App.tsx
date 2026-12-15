@@ -15,7 +15,7 @@ type MonthlyBudget = { id: string; category_id: string | null; reference_month: 
 type Account = { id: string; name: string; account_type: string; institution: string | null; opening_balance: number | string; active: boolean };
 type Card = { id: string; name: string; issuer: string | null; credit_limit: number | string | null; closing_day: number | null; due_day: number | null; account_id: string | null; active: boolean };
 type RecurringBill = { id: string; description: string; amount: number | string; due_day: number | null; category_id: string | null; account_id: string | null; active: boolean; start_date: string; end_date: string | null; frequency: "monthly" | "quarterly" | "yearly"; notes: string | null };
-type RecurringOccurrence = { id: string; recurring_bill_id: string; due_on: string; amount: number | string; paid_on: string; notes: string | null };
+type RecurringOccurrence = { id: string; recurring_bill_id: string; due_on: string; amount: number | string; paid_on: string; notes: string | null; transaction_id?: string | null };
 type CashflowSource = {
   transactions: Array<{id:string;kind:"income"|"expense"|"transfer";description:string;amount:number|string;occurred_on:string}>;
   debts: Array<{id:string;creditor:string;description:string;monthly_amount:number|string|null;due_day:number|null;start_date:string|null;end_date:string|null}>;
@@ -133,13 +133,13 @@ export default function App() {
   const [showCardForm,setShowCardForm]=useState(false);
   const [editingCardId,setEditingCardId]=useState<string|null>(null);
   const [cardName,setCardName]=useState(""); const [cardIssuer,setCardIssuer]=useState(""); const [cardLimit,setCardLimit]=useState(""); const [cardClosingDay,setCardClosingDay]=useState(""); const [cardDueDay,setCardDueDay]=useState(""); const [cardAccount,setCardAccount]=useState("");
-  const [showInvoiceForm,setShowInvoiceForm]=useState(false); const [invoiceCardId,setInvoiceCardId]=useState(""); const [invoiceReferenceMonth,setInvoiceReferenceMonth]=useState(()=>isoDate(monthStart(new Date()))); const [invoiceDueOn,setInvoiceDueOn]=useState(""); const [invoiceAmount,setInvoiceAmount]=useState("");
+  const [showInvoiceForm,setShowInvoiceForm]=useState(false); const [editingInvoiceId,setEditingInvoiceId]=useState<string|null>(null); const [invoiceCardId,setInvoiceCardId]=useState(""); const [invoiceReferenceMonth,setInvoiceReferenceMonth]=useState(()=>isoDate(monthStart(new Date()))); const [invoiceDueOn,setInvoiceDueOn]=useState(""); const [invoiceAmount,setInvoiceAmount]=useState("");
   const [paymentInvoiceId,setPaymentInvoiceId]=useState<string|null>(null); const [paymentAmount,setPaymentAmount]=useState(""); const [paymentDate,setPaymentDate]=useState(isoDate(new Date())); const [paymentAccount,setPaymentAccount]=useState("");
   const [chargeInvoiceId,setChargeInvoiceId]=useState<string|null>(null); const [chargeType,setChargeType]=useState("interest"); const [chargeDescription,setChargeDescription]=useState(""); const [chargeAmount,setChargeAmount]=useState(""); const [chargeDate,setChargeDate]=useState(isoDate(new Date()));
   const [categories, setCategories] = useState<Category[]>([]);
   const [budgets,setBudgets]=useState<MonthlyBudget[]>([]);
   const [recurringBills,setRecurringBills]=useState<RecurringBill[]>([]);
-  const [recurringOccurrences,setRecurringOccurrences]=useState<RecurringOccurrence[]>([]);
+  const [recurringOccurrences,setRecurringOccurrences]=useState<RecurringOccurrence[]>([]); const [recurringPayBillId,setRecurringPayBillId]=useState<string|null>(null); const [recurringPayDueOn,setRecurringPayDueOn]=useState(""); const [recurringPayAmount,setRecurringPayAmount]=useState("");
   const [showRecurringForm,setShowRecurringForm]=useState(false);
   const [editingRecurringId,setEditingRecurringId]=useState<string|null>(null);
   const [recurringDescription,setRecurringDescription]=useState("");
@@ -594,7 +594,7 @@ export default function App() {
     const end=isoDate(new Date(selectedMonth.getFullYear(),selectedMonth.getMonth()+1,1));
     const [billsResult,occurrencesResult]=await Promise.all([
       client.from("recurring_bills").select("id,description,amount,due_day,category_id,account_id,active,start_date,end_date,frequency,notes").eq("family_id",family.id).order("active",{ascending:false}).order("description"),
-      client.from("recurring_bill_occurrences").select("id,recurring_bill_id,due_on,amount,paid_on,notes").eq("family_id",family.id).gte("due_on",start).lt("due_on",end)
+      client.from("recurring_bill_occurrences").select("id,recurring_bill_id,due_on,amount,paid_on,notes,transaction_id").eq("family_id",family.id).gte("due_on",start).lt("due_on",end)
     ]);
     if(billsResult.error)throw billsResult.error;if(occurrencesResult.error)throw occurrencesResult.error;
     setRecurringBills((billsResult.data??[]) as RecurringBill[]);
@@ -623,19 +623,22 @@ export default function App() {
   };
   const markRecurringPaid=async(b:RecurringBill,dueOn:string)=>{
     if(!client||!family?.id)return;
-    if(recurringOccurrences.some(o=>o.recurring_bill_id===b.id&&o.due_on===dueOn)){setError("Este compromisso já está marcado como pago.");return;}
+    const amount=Number(recurringPayAmount.replace(",","."));
+    const alreadyPaid=recurringOccurrences.filter(o=>o.recurring_bill_id===b.id&&o.due_on===dueOn).reduce((sum,o)=>sum+Number(o.amount),0);
+    const remaining=Math.max(0,Number(b.amount)-alreadyPaid);
+    if(!Number.isFinite(amount)||amount<=0||amount>remaining+0.009){setError("Informe um valor maior que zero e não superior ao saldo pendente.");return;}
     const paidOn=isoDate(new Date());
     setBusy(true);setError("");setMessage("");
-    const tx=await client.from("transactions").insert({family_id:family.id,account_id:b.account_id,category_id:b.category_id,kind:"expense",description:b.description,amount:Number(b.amount),occurred_on:paidOn,competence_month:isoDate(selectedMonth),notes:"Pagamento de conta recorrente · vencimento "+dueOn,created_by:session.user.id}).select("id").single();
+    const tx=await client.from("transactions").insert({family_id:family.id,account_id:b.account_id,category_id:b.category_id,kind:"expense",description:b.description,amount,occurred_on:paidOn,competence_month:isoDate(selectedMonth),notes:"Pagamento parcial/total de conta recorrente · vencimento "+dueOn,created_by:session.user.id}).select("id").single();
     if(tx.error){setError(tx.error.message);setBusy(false);return;}
-    const occurrence=await client.from("recurring_bill_occurrences").insert({family_id:family.id,recurring_bill_id:b.id,transaction_id:tx.data.id,due_on:dueOn,amount:Number(b.amount),paid_on:paidOn});
+    const occurrence=await client.from("recurring_bill_occurrences").insert({family_id:family.id,recurring_bill_id:b.id,transaction_id:tx.data.id,due_on:dueOn,amount,paid_on:paidOn});
     if(occurrence.error){
       const rollback=await client.from("transactions").delete().eq("id",tx.data.id).eq("family_id",family.id);
       setError(rollback.error?"Não foi possível concluir o registro nem desfazer o lançamento criado. Confira as movimentações. "+occurrence.error.message:occurrence.error.message);
       setBusy(false);return;
     }
     await Promise.all([refreshRecurringData(),refreshTransactions()]);
-    setMessage("Pagamento registrado e despesa lançada nas movimentações.");
+    setRecurringPayBillId(null);setRecurringPayDueOn("");setRecurringPayAmount("");setMessage("Pagamento registrado e despesa lançada nas movimentações.");
     setBusy(false);
   };
   const refreshBudgetData=async()=>{
@@ -770,13 +773,13 @@ export default function App() {
     if(ids.length){const [cr,pr]=await Promise.all([client.from("invoice_charges").select("invoice_id,amount").in("invoice_id",ids),client.from("credit_card_invoice_payments").select("invoice_id,amount").in("invoice_id",ids)]);if(cr.error)throw cr.error;if(pr.error)throw pr.error;charges=cr.data??[];payments=pr.data??[];}
     const sum=(list:{invoice_id:string;amount:number|string}[])=>{const map=new Map<string,number>();list.forEach(x=>map.set(x.invoice_id,(map.get(x.invoice_id)??0)+Number(x.amount)));return map;};
     const cm=sum(charges),pm=sum(payments),cardRows=(cardResult.data??[]) as Card[],names=new Map(cardRows.map(x=>[x.id,x.name]));
-    setCards(cardRows);setInvoices(rows.map(x=>({...x,cardName:names.get(x.credit_card_id)??"Cartão",outstanding:Math.max(0,Number(x.original_amount)+(cm.get(x.id)??0)-(pm.get(x.id)??0))})).filter(x=>x.outstanding>0));
+    setCards(cardRows);setInvoices(rows.map(x=>({...x,cardName:names.get(x.credit_card_id)??"Cartão",paidAmount:pm.get(x.id)??0,totalAmount:Number(x.original_amount)+(cm.get(x.id)??0),outstanding:Math.max(0,Number(x.original_amount)+(cm.get(x.id)??0)-(pm.get(x.id)??0))})).filter(x=>x.outstanding>0));
   };
   const resetCardForm=()=>{setShowCardForm(false);setEditingCardId(null);setCardName("");setCardIssuer("");setCardLimit("");setCardClosingDay("");setCardDueDay("");setCardAccount("");};
   const editCard=(x:Card)=>{setEditingCardId(x.id);setCardName(x.name);setCardIssuer(x.issuer??"");setCardLimit(x.credit_limit==null?"":String(x.credit_limit));setCardClosingDay(x.closing_day==null?"":String(x.closing_day));setCardDueDay(x.due_day==null?"":String(x.due_day));setCardAccount(x.account_id??"");setShowCardForm(true);};
   const toggleCard=async(x:Card)=>{if(!client||!family?.id)return;setBusy(true);setError("");setMessage("");const r=await client.from("credit_cards").update({active:!x.active}).eq("id",x.id).eq("family_id",family.id);if(r.error)setError(r.error.message);else{await refreshCardData();setMessage(x.active?"Cartão arquivado.":"Cartão reativado.");}setBusy(false);};
   const saveCard=async(e:FormEvent)=>{e.preventDefault();if(!client||!family?.id)return;const limit=cardLimit.trim()?Number(cardLimit.replace(",",".")):null;const close=cardClosingDay?Number(cardClosingDay):null;const due=cardDueDay?Number(cardDueDay):null;if(limit!==null&&(!Number.isFinite(limit)||limit<0)){setError("Informe um limite válido.");return;}if([close,due].some(x=>x!==null&&(!Number.isInteger(x)||x<1||x>31))){setError("Os dias de fechamento e vencimento devem estar entre 1 e 31.");return;}setBusy(true);setError("");setMessage("");const payload={name:cardName.trim(),issuer:cardIssuer.trim()||null,credit_limit:limit,closing_day:close,due_day:due,account_id:cardAccount||null};const res=editingCardId?await client.from("credit_cards").update(payload).eq("id",editingCardId).eq("family_id",family.id):await client.from("credit_cards").insert({family_id:family.id,...payload});if(res.error)setError(res.error.message);else{await refreshCardData();setMessage(editingCardId?"Cartão atualizado.":"Cartão cadastrado.");resetCardForm();}setBusy(false);};
-  const createInvoice=async(e:FormEvent)=>{e.preventDefault();if(!client||!family?.id)return;const amount=Number(invoiceAmount.replace(",","."));if(!invoiceCardId||!Number.isFinite(amount)||amount<0||!invoiceReferenceMonth||!invoiceDueOn){setError("Preencha cartão, mês de referência, vencimento e valor válido.");return;}setBusy(true);setError("");setMessage("");const res=await client.from("credit_card_invoices").insert({family_id:family.id,credit_card_id:invoiceCardId,reference_month:invoiceReferenceMonth.slice(0,7)+"-01",due_on:invoiceDueOn,original_amount:amount});if(res.error)setError(res.error.code==="23505"?"Já existe uma fatura deste cartão para o mês informado.":res.error.message);else{await refreshCardData();setShowInvoiceForm(false);setInvoiceAmount("");setMessage("Fatura cadastrada.");}setBusy(false);};
+  const createInvoice=async(e:FormEvent)=>{e.preventDefault();if(!client||!family?.id)return;const amount=Number(invoiceAmount.replace(",","."));if(!invoiceCardId||!Number.isFinite(amount)||amount<0||!invoiceReferenceMonth||!invoiceDueOn){setError("Preencha cartão, mês de referência, vencimento e valor válido.");return;}setBusy(true);setError("");setMessage("");const payload={credit_card_id:invoiceCardId,reference_month:invoiceReferenceMonth.slice(0,7)+"-01",due_on:invoiceDueOn,original_amount:amount};const res=editingInvoiceId?await client.from("credit_card_invoices").update(payload).eq("id",editingInvoiceId).eq("family_id",family.id):await client.from("credit_card_invoices").insert({family_id:family.id,...payload});if(res.error)setError(res.error.code==="23505"?"Já existe uma fatura deste cartão para o mês informado.":res.error.message);else{await refreshCardData();setShowInvoiceForm(false);setEditingInvoiceId(null);setInvoiceAmount("");setMessage(editingInvoiceId?"Fatura atualizada. Pagamentos já realizados foram preservados.":"Fatura cadastrada.");}setBusy(false);};
   const registerPayment=async(e:FormEvent)=>{e.preventDefault();if(!client||!family?.id||!paymentInvoiceId)return;const amount=Number(paymentAmount.replace(",","."));if(!Number.isFinite(amount)||amount<=0){setError("Informe um pagamento maior que zero.");return;}const invoice=invoices.find(x=>x.id===paymentInvoiceId);if(invoice&&amount>invoice.outstanding+0.009){setError("O pagamento não pode ser maior que o saldo em aberto.");return;}setBusy(true);setError("");setMessage("");const res=await client.from("credit_card_invoice_payments").insert({family_id:family.id,invoice_id:paymentInvoiceId,amount,paid_on:paymentDate,account_id:paymentAccount||null});if(res.error)setError(res.error.message);else{setPaymentInvoiceId(null);setPaymentAmount("");await refreshCardData();setMessage("Pagamento registrado.");}setBusy(false);};
   const registerCharge=async(e:FormEvent)=>{e.preventDefault();if(!client||!family?.id||!chargeInvoiceId)return;const amount=Number(chargeAmount.replace(",","."));if(!Number.isFinite(amount)||amount<=0||!chargeDescription.trim()){setError("Informe descrição e valor maior que zero.");return;}setBusy(true);setError("");setMessage("");const res=await client.from("invoice_charges").insert({family_id:family.id,invoice_id:chargeInvoiceId,charge_type:chargeType,description:chargeDescription.trim(),amount,charged_on:chargeDate});if(res.error)setError(res.error.message);else{setChargeInvoiceId(null);setChargeAmount("");setChargeDescription("");await refreshCardData();setMessage("Encargo adicionado à fatura.");}setBusy(false);};
 
