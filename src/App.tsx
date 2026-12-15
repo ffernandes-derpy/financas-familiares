@@ -543,7 +543,7 @@ export default function App() {
     setBusy(true); setError(""); setMessage("");
     const { error: deleteError } = await client.from("transactions").delete().eq("id", id).eq("family_id", family.id);
     if (deleteError) setError(deleteError.message);
-    else { try { await refreshTransactions(); setMessage("Lançamento excluído."); } catch (e) { setError(e instanceof Error ? e.message : "Não foi possível atualizar a lista."); } }
+    else { try { await Promise.all([refreshTransactions(), refreshRecurringData()]); setMessage("Lançamento excluído."); } catch (e) { setError(e instanceof Error ? e.message : "Lançamento excluído, mas não foi possível atualizar todos os módulos."); } }
     setBusy(false);
   };
 
@@ -628,7 +628,7 @@ export default function App() {
     setBusy(true);setError("");setMessage("");
     const tx=await client.from("transactions").insert({family_id:family.id,account_id:b.account_id,category_id:b.category_id,kind:"expense",description:b.description,amount:Number(b.amount),occurred_on:paidOn,competence_month:isoDate(selectedMonth),notes:"Pagamento de conta recorrente · vencimento "+dueOn,created_by:session.user.id}).select("id").single();
     if(tx.error){setError(tx.error.message);setBusy(false);return;}
-    const occurrence=await client.from("recurring_bill_occurrences").insert({family_id:family.id,recurring_bill_id:b.id,due_on:dueOn,amount:Number(b.amount),paid_on:paidOn});
+    const occurrence=await client.from("recurring_bill_occurrences").insert({family_id:family.id,recurring_bill_id:b.id,transaction_id:tx.data.id,due_on:dueOn,amount:Number(b.amount),paid_on:paidOn});
     if(occurrence.error){
       const rollback=await client.from("transactions").delete().eq("id",tx.data.id).eq("family_id",family.id);
       setError(rollback.error?"Não foi possível concluir o registro nem desfazer o lançamento criado. Confira as movimentações. "+occurrence.error.message:occurrence.error.message);
