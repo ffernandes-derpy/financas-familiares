@@ -683,7 +683,19 @@ export default function App() {
   };
   useEffect(()=>{if(activeView==="payables")void refreshPayablesData();},[activeView,selectedMonth,family?.id]);
   const filteredPayables=payables.filter(p=>payablesFilter==="open"?p.status==="open":payablesFilter==="month"?p.dueOn.slice(0,7)===isoDate(selectedMonth).slice(0,7):payablesFilter==="overdue"?p.status==="open"&&p.dueOn<isoDate(new Date()):payablesFilter==="paid"?p.status==="paid":true);
-  const groupedPayables=Array.from(filteredPayables.reduce((map,item)=>{const current=map.get(item.groupId);if(current){current.items.push(item);current.total+=item.total;current.paid+=item.paid;current.outstanding+=item.outstanding;}else map.set(item.groupId,{id:item.groupId,title:item.title,source:item.source,items:[item],total:item.total,paid:item.paid,outstanding:item.outstanding});return map;},new Map<string,{id:string;title:string;source:PayableItem["source"];items:PayableItem[];total:number;paid:number;outstanding:number}>()).values()).sort((a,b)=>a.title.localeCompare(b.title));
+  const currentPayablesMonth=isoDate(monthStart(new Date())).slice(0,7);
+  const groupedPayables=Array.from(filteredPayables.reduce((map,item)=>{
+    const allItems=payables.filter(p=>p.groupId===item.groupId);
+    const current=map.get(item.groupId);
+    if(current){current.items.push(item);}
+    else map.set(item.groupId,{
+      id:item.groupId,title:item.title,source:item.source,items:[item],
+      openCurrentAndPast:allItems.filter(p=>p.dueOn.slice(0,7)<=currentPayablesMonth).reduce((sum,p)=>sum+p.outstanding,0),
+      paid:allItems.reduce((sum,p)=>sum+p.paid,0),
+      outstanding:allItems.reduce((sum,p)=>sum+p.outstanding,0)
+    });
+    return map;
+  },new Map<string,{id:string;title:string;source:PayableItem["source"];items:PayableItem[];openCurrentAndPast:number;paid:number;outstanding:number}>()).values()).sort((a,b)=>a.title.localeCompare(b.title));
   const togglePayableGroup=(id:string)=>setExpandedPayableGroups(current=>({...current,[id]:!current[id]}));
   const resetRecurringForm=()=>{setShowRecurringForm(false);setEditingRecurringId(null);setRecurringDescription("");setRecurringAmount("");setRecurringDueDay("5");setRecurringCategory("");setRecurringAccount("");setRecurringFrequency("monthly");setRecurringStartDate(isoDate(new Date()));setRecurringEndDate("");setRecurringNotes("");};
   const editRecurringBill=(b:RecurringBill)=>{setEditingRecurringId(b.id);setRecurringDescription(b.description);setRecurringAmount(String(b.amount));setRecurringDueDay(b.due_day==null?"":String(b.due_day));setRecurringCategory(b.category_id??"");setRecurringAccount(b.account_id??"");setRecurringFrequency(b.frequency);setRecurringStartDate(b.start_date);setRecurringEndDate(b.end_date??"");setRecurringNotes(b.notes??"");setShowRecurringForm(true);};
@@ -1039,9 +1051,9 @@ export default function App() {
               groupedPayables.map(group=><div className="payable-group" key={group.id}>
                 <button type="button" className="transaction-row payable-row payable-group-row" aria-expanded={!!expandedPayableGroups[group.id]} onClick={()=>togglePayableGroup(group.id)}>
                   <div className="transaction-description"><span className="payable-expand-icon">{expandedPayableGroups[group.id]?"▾":"▸"}</span><div><strong>{group.title}</strong><small>{group.source} · {group.items.length} competência(s) · {dateBR(group.items[0].dueOn)} a {dateBR(group.items[group.items.length-1].dueOn)}</small></div></div>
-                  <div><small>Total acumulado</small><strong>{money(group.total)}</strong></div>
+                  <div><small>Em aberto</small><strong className={group.openCurrentAndPast>0?"negative-text":"positive-text"}>{money(group.openCurrentAndPast)}</strong></div>
                   <div><small>Pago</small><strong className="positive-text">{money(group.paid)}</strong></div>
-                  <div><small>Em aberto</small><strong className={group.outstanding>0?"negative-text":"positive-text"}>{money(group.outstanding)}</strong></div>
+                  <div><small>Valor acumulado</small><strong className={group.outstanding>0?"negative-text":"positive-text"}>{money(group.outstanding)}</strong></div>
                   <span className={group.outstanding<=0.009?"status-paid":"status-pending"}>{group.outstanding<=0.009?"Quitada":group.items.some(p=>p.status==="open"&&p.dueOn<isoDate(new Date()))?"Com vencidas":"Em aberto"}</span>
                 </button>
                 {expandedPayableGroups[group.id]&&<div className="payable-details"><div className="payable-detail-head"><strong>Detalhamento mês a mês</strong><span>{group.items.length} competência(s)</span></div>
