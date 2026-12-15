@@ -521,22 +521,31 @@ export default function App() {
     event.preventDefault();
     if (!client || !family?.id) return;
     const amount = Number(transactionAmount.replace(",", "."));
-    if (!transactionDescription.trim() || !Number.isFinite(amount) || amount <= 0 || !transactionDate) {
-      setError("Informe descrição, valor maior que zero e data válida."); return;
-    }
+    if (!transactionDescription.trim() || !Number.isFinite(amount) || amount <= 0 || !transactionDate) { setError("Informe descrição, valor maior que zero e data válida."); return; }
     setBusy(true); setError(""); setMessage("");
+    const invoiceLink=editingTransactionId?await client.from("credit_card_invoice_payments").select("id").eq("transaction_id",editingTransactionId).eq("family_id",family.id).maybeSingle():{data:null,error:null};
+    if(invoiceLink.error){setError(invoiceLink.error.message);setBusy(false);return;}
     const payload = {
       family_id: family.id, kind: transactionKind, description: transactionDescription.trim(),
       amount, occurred_on: transactionDate, category_id: transactionCategory || null, account_id: transactionAccount || null,
-      notes: transactionNotes.trim() || null, created_by: session.user.id
+      notes: invoiceLink.data?"Pagamento de fatura de cartão":(transactionNotes.trim() || null), created_by: session.user.id
     };
     const result = editingTransactionId
       ? await client.from("transactions").update(payload).eq("id", editingTransactionId).eq("family_id", family.id)
       : await client.from("transactions").insert(payload);
     if (result.error) setError(result.error.message);
     else {
-      try { await refreshTransactions(); setMessage(editingTransactionId ? "Lançamento atualizado." : "Lançamento cadastrado."); resetTransactionForm(); }
-      catch (e) { setError(e instanceof Error ? e.message : "Lançamento salvo, mas não foi possível atualizar a lista."); }
+      try {
+        if(editingTransactionId){
+          const [invoiceUpdate,recurringUpdate]=await Promise.all([
+            client.from("credit_card_invoice_payments").update({amount,paid_on:transactionDate,account_id:transactionAccount||null}).eq("transaction_id",editingTransactionId).eq("family_id",family.id),
+            client.from("recurring_bill_occurrences").update({amount,paid_on:transactionDate}).eq("transaction_id",editingTransactionId).eq("family_id",family.id)
+          ]);
+          if(invoiceUpdate.error)throw invoiceUpdate.error;if(recurringUpdate.error)throw recurringUpdate.error;
+          await refreshLinkedFinancialViews();
+        } else await refreshTransactions();
+        setMessage(editingTransactionId ? "Lançamento e pagamento vinculado atualizados." : "Lançamento cadastrado."); resetTransactionForm();
+      } catch (e) { setError(e instanceof Error ? e.message : "Lançamento salvo, mas não foi possível sincronizar os vínculos financeiros."); }
     }
     setBusy(false);
   };
