@@ -30,7 +30,7 @@ type CashflowSource = {
 };
 type ReportData = { transactions:Transaction[]; budgets:Array<{reference_month:string;planned_amount:number|string}>; debtPayments:Array<{amount:number|string;paid_on:string}>; invoicePayments:Array<{amount:number|string;paid_on:string}>; charges:Array<{amount:number|string;charged_on:string}> };
 type FinancialAlert = { id:string; title:string; description:string; dueOn:string|null; amount:number; severity:"overdue"|"upcoming"|"warning"; source:string };
-type PayableItem = { id:string; title:string; source:"Empréstimo"|"Fatura de cartão"|"Conta recorrente"; dueOn:string; total:number; paid:number; outstanding:number; status:"open"|"paid" };
+type PayableItem = { id:string; groupId:string; title:string; source:"Empréstimo"|"Fatura de cartão"|"Conta recorrente"; dueOn:string; total:number; paid:number; outstanding:number; status:"open" };
 
 type BankImportRow = { id:string; date:string; description:string; amount:number; kind:"income"|"expense"; category_id:string|null; duplicate:boolean; account_id:string };
 const normalizeImportText=(value:string)=>value.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]/g,"").slice(0,100);
@@ -124,6 +124,7 @@ export default function App() {
   const [payablesLoading,setPayablesLoading]=useState(false);
   const [payablesError,setPayablesError]=useState("");
   const [payablesFilter,setPayablesFilter]=useState<"open"|"month"|"overdue"|"paid"|"all">("open");
+  const [expandedPayableGroups,setExpandedPayableGroups]=useState<Record<string,boolean>>({});
   const [cashflowError,setCashflowError]=useState("");
   const [financialGoals,setFinancialGoals]=useState<FinancialGoal[]>([]); const [goalProgress,setGoalProgress]=useState<Record<string,number>>({}); const [editingGoalId,setEditingGoalId]=useState<string|null>(null); const [goalCategoryId,setGoalCategoryId]=useState("");
   const [goalName,setGoalName]=useState(""); const [goalType,setGoalType]=useState<FinancialGoal["goal_type"]>("savings"); const [goalAmount,setGoalAmount]=useState(""); const [goalNotes,setGoalNotes]=useState(""); const [showGoalForm,setShowGoalForm]=useState(false);
@@ -646,7 +647,7 @@ export default function App() {
           const dueOn=isoDate(new Date(month.getFullYear(),month.getMonth(),Math.min(Number(debt.due_day),new Date(month.getFullYear(),month.getMonth()+1,0).getDate())));
           if(dueOn<debt.start_date||(debt.end_date&&dueOn>debt.end_date))continue;
           const total=Number(debt.monthly_amount);const paid=Math.min(total,debtPaid.get(debt.id+"|"+dueOn.slice(0,7))??0);const outstanding=Math.max(0,total-paid);
-          rows.push({id:"debt-"+debt.id+"-"+dueOn,title:(debt.creditor||"Credor")+" · "+(debt.description||"Parcela"),source:"Empréstimo",dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open"});
+          rows.push({id:"debt-"+debt.id+"-"+dueOn,groupId:"debt-"+debt.id,title:(debt.creditor||"Credor")+" · "+(debt.description||"Parcela"),source:"Empréstimo",dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open"});
         }
       }
       const cards=new Map((cardResult.data??[]).map(c=>[c.id,c.name]));const invoiceRows=invoiceResult.data??[];const invoiceIds=invoiceRows.map(i=>i.id);
@@ -661,7 +662,7 @@ export default function App() {
       for(const invoice of invoiceRows){
         const total=Number(invoice.original_amount)+charges.filter(c=>c.invoice_id===invoice.id).reduce((sum,c)=>sum+Number(c.amount),0);
         const paid=payments.filter(p=>p.invoice_id===invoice.id).reduce((sum,p)=>sum+Number(p.amount),0);const outstanding=Math.max(0,total-paid);
-        rows.push({id:"invoice-"+invoice.id,title:(cards.get(invoice.credit_card_id)||"Cartão")+" · "+invoice.due_on.slice(0,7),source:"Fatura de cartão",dueOn:invoice.due_on,total,paid,outstanding,status:outstanding<=0.009?"paid":"open"});
+        rows.push({id:"invoice-"+invoice.id,groupId:"card-"+invoice.credit_card_id,title:(cards.get(invoice.credit_card_id)||"Cartão"),source:"Fatura de cartão",dueOn:invoice.due_on,total,paid,outstanding,status:outstanding<=0.009?"paid":"open"});
       }
       const occurrenceMap=new Map<string,number>();
       (occurrenceResult.data??[]).filter(o=>o.paid_on).forEach(o=>{const key=o.recurring_bill_id+"|"+o.due_on;occurrenceMap.set(key,(occurrenceMap.get(key)??0)+Number(o.amount));});
@@ -673,7 +674,7 @@ export default function App() {
           if(!bill.active&&month>currentMonth)break;
           const dueOn=recurringDueDate(bill as RecurringBill,month);if(!dueOn)continue;
           const total=Number(bill.amount);const paid=Math.min(total,occurrenceMap.get(bill.id+"|"+dueOn)??0);const outstanding=Math.max(0,total-paid);
-          rows.push({id:"bill-"+bill.id+"-"+dueOn,title:bill.description,source:"Conta recorrente",dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open"});
+          rows.push({id:"bill-"+bill.id+"-"+dueOn,groupId:"bill-"+bill.id,title:bill.description,source:"Conta recorrente",dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open"});
         }
       }
       rows.sort((a,b)=>a.dueOn.localeCompare(b.dueOn)||a.title.localeCompare(b.title));setPayables(rows);
@@ -681,6 +682,9 @@ export default function App() {
     finally{setPayablesLoading(false);}
   };
   useEffect(()=>{if(activeView==="payables")void refreshPayablesData();},[activeView,selectedMonth,family?.id]);
+  const filteredPayables=payables.filter(p=>payablesFilter==="open"?p.status==="open":payablesFilter==="month"?p.dueOn.slice(0,7)===isoDate(selectedMonth).slice(0,7):payablesFilter==="overdue"?p.status==="open"&&p.dueOn<isoDate(new Date()):payablesFilter==="paid"?p.status==="paid":true);
+  const groupedPayables=Array.from(filteredPayables.reduce((map,item)=>{const current=map.get(item.groupId);if(current){current.items.push(item);current.total+=item.total;current.paid+=item.paid;current.outstanding+=item.outstanding;}else map.set(item.groupId,{id:item.groupId,title:item.title,source:item.source,items:[item],total:item.total,paid:item.paid,outstanding:item.outstanding});return map;},new Map<string,{id:string;title:string;source:PayableItem["source"];items:PayableItem[];total:number;paid:number;outstanding:number}>()).values()).sort((a,b)=>a.title.localeCompare(b.title));
+  const togglePayableGroup=(id:string)=>setExpandedPayableGroups(current=>({...current,[id]:!current[id]}));
   const resetRecurringForm=()=>{setShowRecurringForm(false);setEditingRecurringId(null);setRecurringDescription("");setRecurringAmount("");setRecurringDueDay("5");setRecurringCategory("");setRecurringAccount("");setRecurringFrequency("monthly");setRecurringStartDate(isoDate(new Date()));setRecurringEndDate("");setRecurringNotes("");};
   const editRecurringBill=(b:RecurringBill)=>{setEditingRecurringId(b.id);setRecurringDescription(b.description);setRecurringAmount(String(b.amount));setRecurringDueDay(b.due_day==null?"":String(b.due_day));setRecurringCategory(b.category_id??"");setRecurringAccount(b.account_id??"");setRecurringFrequency(b.frequency);setRecurringStartDate(b.start_date);setRecurringEndDate(b.end_date??"");setRecurringNotes(b.notes??"");setShowRecurringForm(true);};
   const saveRecurringBill=async(e:FormEvent)=>{
@@ -1031,8 +1035,19 @@ export default function App() {
             <article className="metric-card"><div className="metric-label">PAGO NO MÊS</div><strong className="positive-text">{money(payables.filter(p=>p.dueOn.slice(0,7)===isoDate(selectedMonth).slice(0,7)).reduce((s,p)=>s+p.paid,0))}</strong><small>Compromissos quitados</small></article>
           </div>
           <div className="panel module-list"><div className="panel-heading"><div><h3>Compromissos financeiros</h3><p>O saldo considera pagamentos parciais registrados.</p></div><label>Exibir<select value={payablesFilter} onChange={e=>setPayablesFilter(e.target.value as typeof payablesFilter)}><option value="open">Todas em aberto</option><option value="month">Este mês</option><option value="overdue">Vencidas</option><option value="paid">Pagas</option><option value="all">Todas</option></select></label></div>
-            {payables.filter(p=>payablesFilter==="open"?p.status==="open":payablesFilter==="month"?p.dueOn.slice(0,7)===isoDate(selectedMonth).slice(0,7):payablesFilter==="overdue"?p.status==="open"&&p.dueOn<isoDate(new Date()):payablesFilter==="paid"?p.status==="paid":true).length?
-              payables.filter(p=>payablesFilter==="open"?p.status==="open":payablesFilter==="month"?p.dueOn.slice(0,7)===isoDate(selectedMonth).slice(0,7):payablesFilter==="overdue"?p.status==="open"&&p.dueOn<isoDate(new Date()):payablesFilter==="paid"?p.status==="paid":true).map(p=><div className="transaction-row payable-row" key={p.id}><div className="transaction-description"><strong>{p.title}</strong><small>{p.source} · Vencimento {dateBR(p.dueOn)}</small></div><div><small>Total</small><strong>{money(p.total)}</strong></div><div><small>Pago</small><strong className="positive-text">{money(p.paid)}</strong></div><div><small>Em aberto</small><strong className={p.outstanding>0?"negative-text":"positive-text"}>{money(p.outstanding)}</strong></div><span className={p.status==="paid"?"status-paid":"status-pending"}>{p.status==="paid"?"Paga":p.dueOn<isoDate(new Date())?"Vencida":"Em aberto"}</span></div>)
+            {groupedPayables.length?
+              groupedPayables.map(group=><div className="payable-group" key={group.id}>
+                <button type="button" className="transaction-row payable-row payable-group-row" aria-expanded={!!expandedPayableGroups[group.id]} onClick={()=>togglePayableGroup(group.id)}>
+                  <div className="transaction-description"><span className="payable-expand-icon">{expandedPayableGroups[group.id]?"▾":"▸"}</span><div><strong>{group.title}</strong><small>{group.source} · {group.items.length} competência(s) · {dateBR(group.items[0].dueOn)} a {dateBR(group.items[group.items.length-1].dueOn)}</small></div></div>
+                  <div><small>Total acumulado</small><strong>{money(group.total)}</strong></div>
+                  <div><small>Pago</small><strong className="positive-text">{money(group.paid)}</strong></div>
+                  <div><small>Em aberto</small><strong className={group.outstanding>0?"negative-text":"positive-text"}>{money(group.outstanding)}</strong></div>
+                  <span className={group.outstanding<=0.009?"status-paid":"status-pending"}>{group.outstanding<=0.009?"Quitada":group.items.some(p=>p.status==="open"&&p.dueOn<isoDate(new Date()))?"Com vencidas":"Em aberto"}</span>
+                </button>
+                {expandedPayableGroups[group.id]&&<div className="payable-details"><div className="payable-detail-head"><strong>Detalhamento mês a mês</strong><span>{group.items.length} competência(s)</span></div>
+                  {group.items.map(item=><div className="payable-detail-row" key={item.id}><div><strong>{monthLabel(new Date(item.dueOn+"T12:00:00"))}</strong><small>Vencimento {dateBR(item.dueOn)} · {item.status==="paid"?"Paga":item.dueOn<isoDate(new Date())?"Vencida":"Em aberto"}</small></div><div><small>Valor</small><strong>{money(item.total)}</strong></div><div><small>Pago</small><strong className="positive-text">{money(item.paid)}</strong></div><div><small>Saldo</small><strong className={item.outstanding>0?"negative-text":"positive-text"}>{money(item.outstanding)}</strong></div></div>)}
+                </div>}
+              </div>)
               :<div className="empty-state"><strong>Nenhum compromisso encontrado</strong><p>Não há contas para o filtro selecionado.</p></div>}
           </div>
           <p className="form-hint">As parcelas de empréstimos são estimadas mensalmente a partir da data inicial e do vencimento cadastrado; pagamentos são associados ao mês em que foram registrados. Faturas e recorrências usam seus próprios vencimentos e históricos. Esta central consolida os dados sem criar lançamentos duplicados.</p>
