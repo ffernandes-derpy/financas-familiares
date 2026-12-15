@@ -299,3 +299,33 @@
 .import-duplicate{background:#fff2df;color:#94621c}
 .import-new{background:#e8f5ee;color:#28764f}
 @media(max-width:760px){.bank-import-table .transaction-row{grid-template-columns:1fr 1fr}.bank-import-table .transaction-description{grid-column:1/-1}.bank-import-module .module-heading{align-items:flex-start;flex-direction:column}}
+
+
+/* Central de contas a pagar: agrupamento e detalhamento mensal */
+.payable-group{border-top:1px solid var(--border,#edf0f4)}
+.payable-group-row{width:100%;grid-template-columns:minmax(190px,1.7fr) minmax(110px,.8fr) minmax(100px,.75fr) minmax(110px,.8fr) minmax(90px,.65fr);gap:12px;text-align:left;background:transparent;border:0;border-radius:0;cursor:pointer;font:inherit}
+.payable-group-row:hover{background:var(--surface-subtle,#f8fafc)}
+.payable-group-row:focus-visible{outline:2px solid var(--primary,#54799f);outline-offset:-2px}
+.payable-group-row>div:not(:first-child){display:grid;gap:4px}
+.payable-group-row>div>small,.payable-detail-row small{font-size:10px;color:var(--text-secondary,#8491a0)}
+.payable-group-row>div>strong,.payable-detail-row>div>strong{font:700 12px Manrope,sans-serif;white-space:nowrap}
+.payable-group-row .transaction-description{gap:10px}
+.payable-group-row .transaction-description>div{display:grid;gap:4px;min-width:0}
+.payable-group-row .transaction-description small{font-size:10px;color:var(--text-secondary,#8491a0)}
+.payable-expand-icon{width:22px;height:22px;display:grid;place-items:center;border-radius:7px;background:var(--surface-subtle,#eef2f6);color:var(--text-secondary,#64748b);flex:none;font-size:15px}
+.payable-details{padding:8px 14px 12px 42px;background:var(--surface-subtle,#fafbfd);border-top:1px solid var(--border,#edf0f4)}
+.payable-detail-head{display:flex;justify-content:space-between;gap:10px;padding:7px 0 9px;color:var(--text-primary,#34495e);font-size:11px}
+.payable-detail-head span{color:var(--text-secondary,#8491a0);font-size:10px}
+.payable-detail-row{display:grid;grid-template-columns:minmax(150px,1.6fr) repeat(3,minmax(90px,.8fr));gap:12px;align-items:center;padding:10px 0;border-top:1px solid var(--border,#e9edf2);font-size:11px}
+.payable-detail-row>div{display:grid;gap:4px}
+.payable-detail-row>div:first-child strong{font-size:11px;color:var(--text-primary,#34495e)}
+.payable-detail-row>div:first-child small{line-height:1.4}
+@media(max-width:760px){
+ .payable-group-row{grid-template-columns:minmax(0,1fr) auto;gap:8px}
+ .payable-group-row .transaction-description{grid-column:1/-1}
+ .payable-group-row>div:not(:first-child){padding-left:32px}
+ .payable-group-row>span{justify-self:end}
+ .payable-details{padding-left:12px;padding-right:12px}
+ .payable-detail-row{grid-template-columns:1fr 1fr;gap:9px}
+ .payable-detail-row>div:first-child{grid-column:1/-1}
+}
