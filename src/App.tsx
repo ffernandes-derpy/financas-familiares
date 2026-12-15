@@ -526,7 +526,7 @@ export default function App() {
     const invoiceLink=editingTransactionId?await client.from("credit_card_invoice_payments").select("id").eq("transaction_id",editingTransactionId).eq("family_id",family.id).maybeSingle():{data:null,error:null};
     if(invoiceLink.error){setError(invoiceLink.error.message);setBusy(false);return;}
     const payload = {
-      family_id: family.id, kind: transactionKind, description: transactionDescription.trim(),
+      family_id: family.id, kind: invoiceLink.data ? "expense" : transactionKind, description: transactionDescription.trim(),
       amount, occurred_on: transactionDate, category_id: transactionCategory || null, account_id: transactionAccount || null,
       notes: invoiceLink.data?"Pagamento de fatura de cartão":(transactionNotes.trim() || null), created_by: session.user.id
     };
