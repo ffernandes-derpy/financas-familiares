@@ -540,14 +540,16 @@ export default function App() {
     }
     setBusy(false);
   };
+  const refreshLinkedFinancialViews=async()=>{await Promise.all([refreshTransactions(),refreshRecurringData(),refreshCardData(),refreshCashflowData(),refreshReportData(),refreshAlertsData()]);};
   const removeTransaction = async (id: string) => {
-    if (!client || !family?.id || !window.confirm("Deseja excluir este lançamento? Esta ação não pode ser desfeita.")) return;
+    if (!client || !family?.id || !window.confirm("Excluir este lançamento? Se estiver vinculado a uma conta recorrente ou fatura, o pagamento relacionado também será removido.")) return;
     setBusy(true); setError(""); setMessage("");
     const { error: deleteError } = await client.from("transactions").delete().eq("id", id).eq("family_id", family.id);
     if (deleteError) setError(deleteError.message);
-    else { try { await Promise.all([refreshTransactions(), refreshRecurringData()]); setMessage("Lançamento excluído."); } catch (e) { setError(e instanceof Error ? e.message : "Lançamento excluído, mas não foi possível atualizar todos os módulos."); } }
+    else { try { await refreshLinkedFinancialViews(); setMessage("Lançamento e vínculo de pagamento excluídos. Saldos atualizados."); } catch (e) { setError(e instanceof Error ? e.message : "Lançamento excluído, mas não foi possível atualizar todos os módulos."); } }
     setBusy(false);
   };
+  const removeInvoicePayment=async(payment:InvoicePaymentView)=>{if(!client||!family?.id||!window.confirm("Excluir este pagamento da fatura? O saldo em aberto será recalculado em todas as telas."))return;setBusy(true);setError("");setMessage("");const result=payment.transaction_id?await client.from("transactions").delete().eq("id",payment.transaction_id).eq("family_id",family.id):await client.from("credit_card_invoice_payments").delete().eq("id",payment.id).eq("family_id",family.id);if(result.error)setError(result.error.message);else{try{await refreshLinkedFinancialViews();setMessage("Pagamento excluído e saldo da fatura recalculado.");}catch(e){setError(e instanceof Error?e.message:"Pagamento excluído, mas houve falha ao atualizar as telas.");}}setBusy(false);};
 
   const refreshCashflowData=async()=>{
     if(!client||!family?.id)return;
