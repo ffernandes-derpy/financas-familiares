@@ -637,11 +637,12 @@ export default function App() {
       const debtPaid=new Map<string,number>();
       (debtPaymentResult.data??[]).forEach(p=>{const key=p.debt_id+"|"+p.paid_on.slice(0,7);debtPaid.set(key,(debtPaid.get(key)??0)+Number(p.amount));});
       for(const debt of debtResult.data??[]){
-        if(!debt.active||!debt.start_date||!debt.due_day||!debt.monthly_amount||Number(debt.monthly_amount)<=0)continue;
+        if(!debt.start_date||!debt.due_day||!debt.monthly_amount||Number(debt.monthly_amount)<=0)continue;
         const start=new Date(debt.start_date+"T12:00:00");const earliest=new Date(Math.max(start.getTime(),new Date(currentMonth.getFullYear()-10,currentMonth.getMonth(),1).getTime()));
         for(let offset=0;offset<133;offset++){
           const month=new Date(earliest.getFullYear(),earliest.getMonth()+offset,1);
           if(month>new Date(currentMonth.getFullYear(),currentMonth.getMonth()+12,1))break;
+          if(!debt.active&&month>currentMonth)break;
           const dueOn=isoDate(new Date(month.getFullYear(),month.getMonth(),Math.min(Number(debt.due_day),new Date(month.getFullYear(),month.getMonth()+1,0).getDate())));
           if(dueOn<debt.start_date||(debt.end_date&&dueOn>debt.end_date))continue;
           const total=Number(debt.monthly_amount);const paid=Math.min(total,debtPaid.get(debt.id+"|"+dueOn.slice(0,7))??0);const outstanding=Math.max(0,total-paid);
@@ -669,6 +670,7 @@ export default function App() {
         const start=new Date(bill.start_date+"T12:00:00");const earliest=new Date(Math.max(start.getTime(),new Date(currentMonth.getFullYear()-10,currentMonth.getMonth(),1).getTime()));
         for(let offset=0;offset<133;offset++){
           const month=new Date(earliest.getFullYear(),earliest.getMonth()+offset,1);if(month>new Date(currentMonth.getFullYear(),currentMonth.getMonth()+12,1))break;
+          if(!bill.active&&month>currentMonth)break;
           const dueOn=recurringDueDate(bill as RecurringBill,month);if(!dueOn)continue;
           const total=Number(bill.amount);const paid=Math.min(total,occurrenceMap.get(bill.id+"|"+dueOn)??0);const outstanding=Math.max(0,total-paid);
           rows.push({id:"bill-"+bill.id+"-"+dueOn,title:bill.description,source:"Conta recorrente",dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open"});
