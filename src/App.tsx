@@ -252,7 +252,7 @@ export default function App() {
       payments.forEach((r) => paymentMap.set(r.invoice_id,(paymentMap.get(r.invoice_id)??0)+Number(r.amount)));
       setTransactions(txs);
       setDebts((results[1].data ?? []) as Debt[]);
-      setInvoices(invoiceRows.map((i) => ({...i,cardName:cardMap.get(i.credit_card_id)??"Cartão",outstanding:Math.max(0,Number(i.original_amount)+(chargeMap.get(i.id)??0)-(paymentMap.get(i.id)??0))})).filter((i) => i.outstanding>0));
+      setInvoices(invoiceRows.map((i) => ({...i,cardName:cardMap.get(i.credit_card_id)??"Cartão",paidAmount:paymentMap.get(i.id)??0,totalAmount:Number(i.original_amount)+(chargeMap.get(i.id)??0),outstanding:Math.max(0,Number(i.original_amount)+(chargeMap.get(i.id)??0)-(paymentMap.get(i.id)??0))})).filter((i) => i.outstanding>0));
       setCategories((results[3].data ?? []) as Category[]);
       setAccounts((results[5].data ?? []) as Account[]);
       setBudgets((results[6].data ?? []) as MonthlyBudget[]);
