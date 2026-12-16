@@ -635,7 +635,7 @@ export default function App() {
     if(!client||!family?.id)return;
     setPayablesLoading(true);setPayablesError("");
     try{
-      const [debtResult,debtPaymentResult,invoiceResult,cardResult,billResult,occurrenceResult,transactionResult,invoiceLinkedResult,recurringLinkedResult]=await Promise.all([
+      const [debtResult,debtPaymentResult,invoiceResult,cardResult,billResult,occurrenceResult,transactionResult,invoiceLinkedResult,recurringLinkedResult,overrideResult]=await Promise.all([
         client.from("debts").select("id,creditor,description,monthly_amount,due_day,start_date,end_date,active").eq("family_id",family.id),
         client.from("debt_payments").select("debt_id,amount,paid_on").eq("family_id",family.id),
         client.from("credit_card_invoices").select("id,credit_card_id,original_amount,due_on").eq("family_id",family.id),
