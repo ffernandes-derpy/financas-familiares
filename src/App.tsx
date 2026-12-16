@@ -5,7 +5,7 @@ import { isSupabaseConfigured, supabase } from "./supabase";
 
 type Family = { id: string; name: string };
 type Membership = { family_id: string; role: "owner" | "member" };
-type Transaction = { id: string; kind: "income" | "expense" | "transfer"; description: string; amount: number | string; occurred_on: string; category_id: string | null; account_id?: string | null };
+type Transaction = { id: string; kind: "income" | "expense" | "transfer"; description: string; amount: number | string; occurred_on: string; category_id: string | null; account_id?: string | null; due_on?: string | null; payment_status?: "paid"|"pending"|"partial"; paid_amount?: number|string };
 type Debt = { id: string; debt_type: string; creditor: string; description: string; original_amount: number | string | null; current_balance: number | string | null; monthly_amount: number | string | null; annual_interest_rate: number | string | null; due_day: number | null; start_date: string | null; end_date: string | null; notes: string | null; active: boolean };
 type FinancialGoal = { id:string; goal_name:string; goal_type:"savings"|"spending_limit"|"debt_payment"; target_month:string; target_amount:number|string; category_id:string|null; notes:string|null };
 type DebtPayment = { id: string; debt_id: string; amount: number | string; principal_amount: number | string | null; interest_amount: number | string | null; paid_on: string; notes: string | null };
@@ -188,6 +188,9 @@ export default function App() {
   const [transactionDate, setTransactionDate] = useState(isoDate(new Date()));
   const [transactionCategory, setTransactionCategory] = useState("");
   const [transactionNotes, setTransactionNotes] = useState("");
+  const [transactionDueOn,setTransactionDueOn]=useState(isoDate(new Date()));
+  const [transactionPaymentStatus,setTransactionPaymentStatus]=useState<"paid"|"pending"|"partial">("paid");
+  const [transactionPaidAmount,setTransactionPaidAmount]=useState("0");
   const [transactionFilter, setTransactionFilter] = useState<"all" | "income" | "expense">("all");
   const [transactionSearch, setTransactionSearch] = useState("");
 
@@ -503,14 +506,14 @@ export default function App() {
   const resetTransactionForm = () => {
     setShowTransactionForm(false); setEditingTransactionId(null); setTransactionKind("expense");
     setTransactionDescription(""); setTransactionAmount(""); setTransactionDate(isoDate(new Date()));
-    setTransactionCategory(""); setTransactionNotes(""); setTransactionAccount("");
+    setTransactionCategory(""); setTransactionNotes(""); setTransactionAccount(""); setTransactionDueOn(isoDate(new Date())); setTransactionPaymentStatus("paid"); setTransactionPaidAmount("0");
   };
   const openNewTransaction = () => { resetTransactionForm(); setShowTransactionForm(true); };
   const openEditTransaction = (t: Transaction & { notes?: string | null }) => {
     setEditingTransactionId(t.id); setTransactionKind(t.kind === "income" ? "income" : "expense");
     setTransactionDescription(t.description); setTransactionAmount(String(t.amount));
     setTransactionDate(t.occurred_on); setTransactionCategory(t.category_id ?? ""); setTransactionAccount((t as any).account_id ?? "");
-    setTransactionNotes(t.notes ?? ""); setShowTransactionForm(true);
+    setTransactionNotes(t.notes ?? ""); setTransactionDueOn(t.due_on ?? t.occurred_on); setTransactionPaymentStatus(t.payment_status ?? "paid"); setTransactionPaidAmount(String(t.paid_amount ?? (t.payment_status==="pending"?0:t.amount))); setShowTransactionForm(true);
   };
   const refreshTransactions = async () => {
     if (!client || !family?.id) return;
@@ -527,13 +530,17 @@ export default function App() {
     event.preventDefault();
     if (!client || !family?.id) return;
     const amount = Number(transactionAmount.replace(",", "."));
-    if (!transactionDescription.trim() || !Number.isFinite(amount) || amount <= 0 || !transactionDate) { setError("Informe descrição, valor maior que zero e data válida."); return; }
+    const paidAmount = transactionPaymentStatus === "paid" ? amount : transactionPaymentStatus === "pending" ? 0 : Number(transactionPaidAmount.replace(",", "."));
+    if (!transactionDescription.trim() || !Number.isFinite(amount) || amount <= 0 || !transactionDate || (transactionKind==="expense" && (!transactionDueOn || !Number.isFinite(paidAmount) || paidAmount<0 || paidAmount>amount))) { setError("Confira descrição, valor, datas e valor já pago da despesa."); return; }
     setBusy(true); setError(""); setMessage("");
     const invoiceLink=editingTransactionId?await client.from("credit_card_invoice_payments").select("id").eq("transaction_id",editingTransactionId).eq("family_id",family.id).maybeSingle():{data:null,error:null};
     if(invoiceLink.error){setError(invoiceLink.error.message);setBusy(false);return;}
     const payload = {
       family_id: family.id, kind: invoiceLink.data ? "expense" : transactionKind, description: transactionDescription.trim(),
       amount, occurred_on: transactionDate, category_id: transactionCategory || null, account_id: transactionAccount || null,
+      due_on: transactionKind==="expense" ? transactionDueOn : null,
+      payment_status: transactionKind==="expense" && !invoiceLink.data ? transactionPaymentStatus : "paid",
+      paid_amount: transactionKind==="expense" && !invoiceLink.data ? paidAmount : amount,
       notes: invoiceLink.data?"Pagamento de fatura de cartão":(transactionNotes.trim() || null), created_by: session.user.id
     };
     const result = editingTransactionId
@@ -624,15 +631,18 @@ export default function App() {
     if(!client||!family?.id)return;
     setPayablesLoading(true);setPayablesError("");
     try{
-      const [debtResult,debtPaymentResult,invoiceResult,cardResult,billResult,occurrenceResult]=await Promise.all([
+      const [debtResult,debtPaymentResult,invoiceResult,cardResult,billResult,occurrenceResult,transactionResult,invoiceLinkedResult,recurringLinkedResult]=await Promise.all([
         client.from("debts").select("id,creditor,description,monthly_amount,due_day,start_date,end_date,active").eq("family_id",family.id),
         client.from("debt_payments").select("debt_id,amount,paid_on").eq("family_id",family.id),
         client.from("credit_card_invoices").select("id,credit_card_id,original_amount,due_on").eq("family_id",family.id),
         client.from("credit_cards").select("id,name").eq("family_id",family.id),
         client.from("recurring_bills").select("id,description,amount,due_day,active,start_date,end_date,frequency").eq("family_id",family.id),
-        client.from("recurring_bill_occurrences").select("recurring_bill_id,due_on,amount,paid_on").eq("family_id",family.id)
+        client.from("recurring_bill_occurrences").select("recurring_bill_id,due_on,amount,paid_on,transaction_id").eq("family_id",family.id),
+        client.from("transactions").select("id,kind,description,amount,occurred_on,due_on,payment_status,paid_amount").eq("family_id",family.id).eq("kind","expense"),
+        client.from("credit_card_invoice_payments").select("transaction_id").eq("family_id",family.id).not("transaction_id","is",null),
+        client.from("recurring_bill_occurrences").select("transaction_id").eq("family_id",family.id).not("transaction_id","is",null)
       ]);
-      const failed=[debtResult,debtPaymentResult,invoiceResult,cardResult,billResult,occurrenceResult].find(x=>x.error);
+      const failed=[debtResult,debtPaymentResult,invoiceResult,cardResult,billResult,occurrenceResult,transactionResult,invoiceLinkedResult,recurringLinkedResult].find(x=>x.error);
       if(failed?.error)throw failed.error;
       const rows:PayableItem[]=[];const today=new Date();const currentMonth=monthStart(today);
       const debtPaid=new Map<string,number>();
@@ -664,6 +674,8 @@ export default function App() {
         const paid=payments.filter(p=>p.invoice_id===invoice.id).reduce((sum,p)=>sum+Number(p.amount),0);const outstanding=Math.max(0,total-paid);
         rows.push({id:"invoice-"+invoice.id,groupId:"card-"+invoice.credit_card_id,title:(cards.get(invoice.credit_card_id)||"Cartão"),source:"Fatura de cartão",dueOn:invoice.due_on,total,paid,outstanding,status:outstanding<=0.009?"paid":"open"});
       }
+      const linkedTransactionIds=new Set([...(invoiceLinkedResult.data??[]).map(x=>x.transaction_id),...(recurringLinkedResult.data??[]).map(x=>x.transaction_id)].filter(Boolean));
+      for(const expense of transactionResult.data??[]){if(linkedTransactionIds.has(expense.id)||expense.payment_status==="paid")continue;const total=Number(expense.amount);const paid=Math.min(total,Math.max(0,Number(expense.paid_amount??0)));const outstanding=Math.max(0,total-paid);const dueOn=expense.due_on||expense.occurred_on;rows.push({id:"transaction-"+expense.id,groupId:"transaction-"+expense.id,title:expense.description,source:"Despesa avulsa",dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open"});}
       const occurrenceMap=new Map<string,number>();
       (occurrenceResult.data??[]).filter(o=>o.paid_on).forEach(o=>{const key=o.recurring_bill_id+"|"+o.due_on;occurrenceMap.set(key,(occurrenceMap.get(key)??0)+Number(o.amount));});
       for(const bill of billResult.data??[]){
@@ -1062,7 +1074,7 @@ export default function App() {
               </div>)
               :<div className="empty-state"><strong>Nenhum compromisso encontrado</strong><p>Não há contas para o filtro selecionado.</p></div>}
           </div>
-          <p className="form-hint">As parcelas de empréstimos são estimadas mensalmente a partir da data inicial e do vencimento cadastrado; pagamentos são associados ao mês em que foram registrados. Faturas e recorrências usam seus próprios vencimentos e históricos. Esta central consolida os dados sem criar lançamentos duplicados.</p>
+          <p className="form-hint">Despesas avulsas pendentes e parcialmente pagas também aparecem aqui. As parcelas de empréstimos são estimadas mensalmente a partir da data inicial e do vencimento cadastrado; pagamentos são associados ao mês em que foram registrados. Faturas e recorrências usam seus próprios vencimentos e históricos. Esta central consolida os dados sem criar lançamentos duplicados.</p>
         </>}
       </section> : activeView === "import" ? <section className="transactions-module bank-import-module">
         <div className="module-heading"><div><h2>Importação e conciliação</h2><p>Importe OFX ou CSV, confira possíveis duplicidades e classifique antes de gravar.</p></div></div>
@@ -1261,7 +1273,8 @@ export default function App() {
             <label>Tipo<select value={transactionKind} onChange={e=>{setTransactionKind(e.target.value as "income"|"expense");setTransactionCategory("");}}><option value="expense">Despesa</option><option value="income">Receita</option></select></label>
             <label>Descrição<input value={transactionDescription} onChange={e=>setTransactionDescription(e.target.value)} required maxLength={140} placeholder="Ex.: Supermercado, salário..."/></label>
             <label>Valor (R$)<input type="number" min="0.01" step="0.01" value={transactionAmount} onChange={e=>setTransactionAmount(e.target.value)} required placeholder="0,00"/></label>
-            <label>Data<input type="date" value={transactionDate} onChange={e=>setTransactionDate(e.target.value)} required/></label>
+            <label>Data do lançamento<input type="date" value={transactionDate} onChange={e=>setTransactionDate(e.target.value)} required/></label>
+            {transactionKind==="expense" && <><label>Vencimento<input type="date" value={transactionDueOn} onChange={e=>setTransactionDueOn(e.target.value)} required/></label><label>Situação<select value={transactionPaymentStatus} onChange={e=>setTransactionPaymentStatus(e.target.value as "paid"|"pending"|"partial")}><option value="paid">Paga</option><option value="pending">Pendente</option><option value="partial">Parcialmente paga</option></select></label>{transactionPaymentStatus==="partial"&&<label>Valor já pago (R$)<input type="number" min="0" max={transactionAmount||undefined} step="0.01" value={transactionPaidAmount} onChange={e=>setTransactionPaidAmount(e.target.value)} required/></label>}</>}
             <label>Categoria<select value={transactionCategory} onChange={e=>setTransactionCategory(e.target.value)}><option value="">Sem categoria</option>{categories.filter(c=>c.kind===transactionKind).map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
             <label>Conta<select value={transactionAccount} onChange={e=>setTransactionAccount(e.target.value)}><option value="">Não informar</option>{accounts.filter(a=>a.active).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
             <label className="notes-field">Observações<input value={transactionNotes} onChange={e=>setTransactionNotes(e.target.value)} maxLength={500} placeholder="Opcional"/></label>
