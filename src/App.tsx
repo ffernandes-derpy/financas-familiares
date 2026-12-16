@@ -15,7 +15,7 @@ type Category = { id: string; name: string; kind: string; color?: string | null 
 type MonthlyBudget = { id: string; category_id: string | null; reference_month: string; planned_amount: number | string; notes: string | null };
 type Account = { id: string; name: string; account_type: string; institution: string | null; opening_balance: number | string; active: boolean };
 type Card = { id: string; name: string; issuer: string | null; credit_limit: number | string | null; closing_day: number | null; due_day: number | null; account_id: string | null; active: boolean };
-type RecurringBill = { id: string; description: string; amount: number | string; due_day: number | null; category_id: string | null; account_id: string | null; active: boolean; start_date: string; end_date: string | null; frequency: "monthly" | "quarterly" | "yearly"; notes: string | null };
+type RecurringBill = { id: string; description: string; amount: number | string; due_day: number | null; category_id: string | null; account_id: string | null; active: boolean; start_date: string; end_date: string | null; frequency: "monthly" | "quarterly" | "yearly"; notes: string | null; accumulate_future_installments?: boolean };
 type RecurringOccurrence = { id: string; recurring_bill_id: string; due_on: string; amount: number | string; paid_on: string; notes: string | null; transaction_id?: string | null };
 type CashflowSource = {
   transactions: Array<{id:string;kind:"income"|"expense"|"transfer";description:string;amount:number|string;occurred_on:string}>;
@@ -30,7 +30,7 @@ type CashflowSource = {
 };
 type ReportData = { transactions:Transaction[]; budgets:Array<{reference_month:string;planned_amount:number|string}>; debtPayments:Array<{amount:number|string;paid_on:string}>; invoicePayments:Array<{amount:number|string;paid_on:string}>; charges:Array<{amount:number|string;charged_on:string}> };
 type FinancialAlert = { id:string; title:string; description:string; dueOn:string|null; amount:number; severity:"overdue"|"upcoming"|"warning"; source:string };
-type PayableItem = { id:string; groupId:string; title:string; source:"Empréstimo"|"Fatura de cartão"|"Conta recorrente"|"Despesa avulsa"; dueOn:string; total:number; paid:number; outstanding:number; status:"open"|"paid" };
+type PayableItem = { id:string; groupId:string; title:string; source:"Empréstimo"|"Fatura de cartão"|"Conta recorrente"|"Despesa avulsa"; dueOn:string; total:number; paid:number; outstanding:number; status:"open"|"paid"; accumulateFuture?:boolean };
 
 type BankImportRow = { id:string; date:string; description:string; amount:number; kind:"income"|"expense"; category_id:string|null; duplicate:boolean; account_id:string };
 const normalizeImportText=(value:string)=>value.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]/g,"").slice(0,100);
@@ -159,6 +159,7 @@ export default function App() {
   const [recurringStartDate,setRecurringStartDate]=useState(isoDate(new Date()));
   const [recurringEndDate,setRecurringEndDate]=useState("");
   const [recurringNotes,setRecurringNotes]=useState("");
+  const [recurringAccumulateFuture,setRecurringAccumulateFuture]=useState(false);
   const [showBudgetForm,setShowBudgetForm]=useState(false);
   const [editingBudgetId,setEditingBudgetId]=useState<string|null>(null);
   const [budgetCategory,setBudgetCategory]=useState("");
@@ -282,7 +283,7 @@ export default function App() {
     const from=isoDate(monthStartDate),until=isoDate(horizon);
     try{
       const [billResult,occResult,debtResult,invoiceResult,budgetResult,txResult,goalResult,goalDebtPaymentsResult,goalInvoicePaymentsResult]=await Promise.all([
-        client.from("recurring_bills").select("id,description,amount,due_day,active,start_date,end_date,frequency").eq("family_id",family.id).eq("active",true),
+        client.from("recurring_bills").select("id,description,amount,due_day,active,start_date,end_date,frequency,accumulate_future_installments").eq("family_id",family.id).eq("active",true),
         client.from("recurring_bill_occurrences").select("recurring_bill_id,due_on,paid_on,amount").eq("family_id",family.id).gte("due_on",from).lte("due_on",until),
         client.from("debts").select("id,creditor,description,monthly_amount,due_day,start_date,end_date,active").eq("family_id",family.id).eq("active",true),
         client.from("credit_card_invoices").select("id,credit_card_id,original_amount,due_on,reference_month").eq("family_id",family.id).lte("due_on",until),
@@ -585,7 +586,7 @@ export default function App() {
         client.from("debt_payments").select("debt_id,amount,paid_on").eq("family_id",family.id).gte("paid_on",from).lt("paid_on",until),
         client.from("credit_card_invoices").select("id,credit_card_id,original_amount,due_on").eq("family_id",family.id).lt("due_on",until),
         client.from("credit_cards").select("id,name").eq("family_id",family.id),
-        client.from("recurring_bills").select("id,description,amount,due_day,category_id,account_id,active,start_date,end_date,frequency,notes").eq("family_id",family.id).eq("active",true),
+        client.from("recurring_bills").select("id,description,amount,due_day,category_id,account_id,active,start_date,end_date,frequency,notes,accumulate_future_installments").eq("family_id",family.id).eq("active",true),
         client.from("recurring_bill_occurrences").select("recurring_bill_id,due_on,amount").eq("family_id",family.id).gte("due_on",from).lt("due_on",until)
       ]);
       const failed=[tx,dr,dp,inv,card,bill,occ].find(x=>x.error);
@@ -619,7 +620,7 @@ export default function App() {
     const start=isoDate(selectedMonth);
     const end=isoDate(new Date(selectedMonth.getFullYear(),selectedMonth.getMonth()+1,1));
     const [billsResult,occurrencesResult]=await Promise.all([
-      client.from("recurring_bills").select("id,description,amount,due_day,category_id,account_id,active,start_date,end_date,frequency,notes").eq("family_id",family.id).order("active",{ascending:false}).order("description"),
+      client.from("recurring_bills").select("id,description,amount,due_day,category_id,account_id,active,start_date,end_date,frequency,notes,accumulate_future_installments").eq("family_id",family.id).order("active",{ascending:false}).order("description"),
       client.from("recurring_bill_occurrences").select("id,recurring_bill_id,due_on,amount,paid_on,notes,transaction_id").eq("family_id",family.id).gte("due_on",start).lt("due_on",end)
     ]);
     if(billsResult.error)throw billsResult.error;if(occurrencesResult.error)throw occurrencesResult.error;
@@ -636,7 +637,7 @@ export default function App() {
         client.from("debt_payments").select("debt_id,amount,paid_on").eq("family_id",family.id),
         client.from("credit_card_invoices").select("id,credit_card_id,original_amount,due_on").eq("family_id",family.id),
         client.from("credit_cards").select("id,name").eq("family_id",family.id),
-        client.from("recurring_bills").select("id,description,amount,due_day,active,start_date,end_date,frequency").eq("family_id",family.id),
+        client.from("recurring_bills").select("id,description,amount,due_day,active,start_date,end_date,frequency,accumulate_future_installments").eq("family_id",family.id),
         client.from("recurring_bill_occurrences").select("recurring_bill_id,due_on,amount,paid_on,transaction_id").eq("family_id",family.id),
         client.from("transactions").select("id,kind,description,amount,occurred_on,due_on,payment_status,paid_amount").eq("family_id",family.id).eq("kind","expense"),
         client.from("credit_card_invoice_payments").select("transaction_id").eq("family_id",family.id).not("transaction_id","is",null),
@@ -686,7 +687,7 @@ export default function App() {
           if(!bill.active&&month>currentMonth)break;
           const dueOn=recurringDueDate(bill as RecurringBill,month);if(!dueOn)continue;
           const total=Number(bill.amount);const paid=Math.min(total,occurrenceMap.get(bill.id+"|"+dueOn)??0);const outstanding=Math.max(0,total-paid);
-          rows.push({id:"bill-"+bill.id+"-"+dueOn,groupId:"bill-"+bill.id,title:bill.description,source:"Conta recorrente",dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open"});
+          rows.push({id:"bill-"+bill.id+"-"+dueOn,groupId:"bill-"+bill.id,title:bill.description,source:"Conta recorrente",dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open",accumulateFuture:Boolean(bill.accumulate_future_installments)});
         }
       }
       rows.sort((a,b)=>a.dueOn.localeCompare(b.dueOn)||a.title.localeCompare(b.title));setPayables(rows);
@@ -704,13 +705,13 @@ export default function App() {
       id:item.groupId,title:item.title,source:item.source,items:[item],
       openCurrentAndPast:allItems.filter(p=>p.dueOn.slice(0,7)<=currentPayablesMonth).reduce((sum,p)=>sum+p.outstanding,0),
       paid:allItems.reduce((sum,p)=>sum+p.paid,0),
-      outstanding:allItems.reduce((sum,p)=>sum+p.outstanding,0)
+      outstanding:allItems.filter(p=>item.source!=="Conta recorrente"||item.accumulateFuture||p.dueOn.slice(0,7)<=currentPayablesMonth).reduce((sum,p)=>sum+p.outstanding,0)
     });
     return map;
   },new Map<string,{id:string;title:string;source:PayableItem["source"];items:PayableItem[];openCurrentAndPast:number;paid:number;outstanding:number}>()).values()).sort((a,b)=>a.title.localeCompare(b.title));
   const togglePayableGroup=(id:string)=>setExpandedPayableGroups(current=>({...current,[id]:!current[id]}));
-  const resetRecurringForm=()=>{setShowRecurringForm(false);setEditingRecurringId(null);setRecurringDescription("");setRecurringAmount("");setRecurringDueDay("5");setRecurringCategory("");setRecurringAccount("");setRecurringFrequency("monthly");setRecurringStartDate(isoDate(new Date()));setRecurringEndDate("");setRecurringNotes("");};
-  const editRecurringBill=(b:RecurringBill)=>{setEditingRecurringId(b.id);setRecurringDescription(b.description);setRecurringAmount(String(b.amount));setRecurringDueDay(b.due_day==null?"":String(b.due_day));setRecurringCategory(b.category_id??"");setRecurringAccount(b.account_id??"");setRecurringFrequency(b.frequency);setRecurringStartDate(b.start_date);setRecurringEndDate(b.end_date??"");setRecurringNotes(b.notes??"");setShowRecurringForm(true);};
+  const resetRecurringForm=()=>{setShowRecurringForm(false);setEditingRecurringId(null);setRecurringDescription("");setRecurringAmount("");setRecurringDueDay("5");setRecurringCategory("");setRecurringAccount("");setRecurringFrequency("monthly");setRecurringStartDate(isoDate(new Date()));setRecurringEndDate("");setRecurringNotes("");setRecurringAccumulateFuture(false);};
+  const editRecurringBill=(b:RecurringBill)=>{setEditingRecurringId(b.id);setRecurringDescription(b.description);setRecurringAmount(String(b.amount));setRecurringDueDay(b.due_day==null?"":String(b.due_day));setRecurringCategory(b.category_id??"");setRecurringAccount(b.account_id??"");setRecurringFrequency(b.frequency);setRecurringStartDate(b.start_date);setRecurringEndDate(b.end_date??"");setRecurringNotes(b.notes??"");setRecurringAccumulateFuture(Boolean(b.accumulate_future_installments));setShowRecurringForm(true);};
   const saveRecurringBill=async(e:FormEvent)=>{
     e.preventDefault();if(!client||!family?.id)return;
     const amount=Number(recurringAmount.replace(",",".")),day=Number(recurringDueDay);
@@ -718,7 +719,7 @@ export default function App() {
     const category=categories.find(c=>c.id===recurringCategory&&c.kind==="expense");
     if(recurringCategory&&!category){setError("Selecione uma categoria de despesa válida.");return;}
     setBusy(true);setError("");setMessage("");
-    const payload={description:recurringDescription.trim(),amount,due_day:day,category_id:category?.id??null,account_id:recurringAccount||null,frequency:recurringFrequency,start_date:recurringStartDate,end_date:recurringEndDate||null,notes:recurringNotes.trim()||null};
+    const payload={description:recurringDescription.trim(),amount,due_day:day,category_id:category?.id??null,account_id:recurringAccount||null,frequency:recurringFrequency,start_date:recurringStartDate,end_date:recurringEndDate||null,notes:recurringNotes.trim()||null,accumulate_future_installments:recurringAccumulateFuture};
     const result=editingRecurringId?await client.from("recurring_bills").update(payload).eq("id",editingRecurringId).eq("family_id",family.id):await client.from("recurring_bills").insert({family_id:family.id,...payload});
     if(result.error)setError(result.error.message);else{await refreshLinkedFinancialViews();resetRecurringForm();setMessage(editingRecurringId?"Conta recorrente atualizada.":"Conta recorrente cadastrada.");}
     setBusy(false);
@@ -1186,6 +1187,7 @@ export default function App() {
             <label>Conta para pagamento<select value={recurringAccount} onChange={e=>setRecurringAccount(e.target.value)}><option value="">Não informar</option>{accounts.filter(a=>a.active).map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
             <label>Início da recorrência<input type="date" value={recurringStartDate} onChange={e=>setRecurringStartDate(e.target.value)} required/></label>
             <label>Fim da recorrência<input type="date" value={recurringEndDate} onChange={e=>setRecurringEndDate(e.target.value)}/></label>
+            <label className="checkbox-field"><input type="checkbox" checked={recurringAccumulateFuture} onChange={e=>setRecurringAccumulateFuture(e.target.checked)}/> Acumula parcelas futuras</label>
             <label className="notes-field">Observações<input value={recurringNotes} onChange={e=>setRecurringNotes(e.target.value)} maxLength={500} placeholder="Opcional"/></label>
           </div>
           <p className="form-hint">Ao registrar o pagamento, o app cria uma despesa nas movimentações e marca o compromisso como pago. Se o dia não existir em determinado mês, será usado o último dia daquele mês.</p>
