@@ -647,7 +647,7 @@ export default function App() {
         client.from("recurring_bill_occurrences").select("transaction_id").eq("family_id",family.id).not("transaction_id","is",null),
         client.from("payable_installment_overrides").select("source_type,source_id,due_on,amount").eq("family_id",family.id)
       ]);
-      const failed=[debtResult,debtPaymentResult,invoiceResult,cardResult,billResult,occurrenceResult,transactionResult,invoiceLinkedResult,recurringLinkedResult].find(x=>x.error);
+      const failed=[debtResult,debtPaymentResult,invoiceResult,cardResult,billResult,occurrenceResult,transactionResult,invoiceLinkedResult,recurringLinkedResult,overrideResult].find(x=>x.error);
       if(failed?.error)throw failed.error;
       const rows:PayableItem[]=[];const today=new Date();const currentMonth=monthStart(today);
       const debtPaid=new Map<string,number>();
