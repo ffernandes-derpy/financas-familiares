@@ -193,7 +193,7 @@ export default function App() {
   const [transactionCategory, setTransactionCategory] = useState("");
   const [transactionNotes, setTransactionNotes] = useState("");
   const [transactionDueOn,setTransactionDueOn]=useState(isoDate(new Date()));
-  const [transactionPaymentStatus,setTransactionPaymentStatus]=useState<"paid"|"pending"|"partial">("paid");
+  const [transactionPaymentStatus,setTransactionPaymentStatus]=useState<"paid"|"pending"|"partial">("pending");
   const [transactionPaidAmount,setTransactionPaidAmount]=useState("0");
   const [transactionFilter, setTransactionFilter] = useState<"all" | "income" | "expense">("all");
   const [transactionSearch, setTransactionSearch] = useState("");
@@ -510,7 +510,7 @@ export default function App() {
   const resetTransactionForm = () => {
     setShowTransactionForm(false); setEditingTransactionId(null); setTransactionKind("expense");
     setTransactionDescription(""); setTransactionAmount(""); setTransactionDate(isoDate(new Date()));
-    setTransactionCategory(""); setTransactionNotes(""); setTransactionAccount(""); setTransactionDueOn(isoDate(new Date())); setTransactionPaymentStatus("paid"); setTransactionPaidAmount("0");
+    setTransactionCategory(""); setTransactionNotes(""); setTransactionAccount(""); setTransactionDueOn(isoDate(new Date())); setTransactionPaymentStatus("pending"); setTransactionPaidAmount("0");
   };
   const openNewTransaction = () => { resetTransactionForm(); setShowTransactionForm(true); };
   const openEditTransaction = (t: Transaction & { notes?: string | null }) => {
@@ -714,6 +714,11 @@ export default function App() {
     });
     return map;
   },new Map<string,{id:string;title:string;source:PayableItem["source"];items:PayableItem[];openCurrentAndPast:number;paid:number;outstanding:number}>()).values()).sort((a,b)=>a.title.localeCompare(b.title));
+  const payableSections=[
+    {id:"loans",title:"Empréstimos e financiamentos",groups:groupedPayables.filter(g=>g.source==="Empréstimo")},
+    {id:"recurring",title:"Contas recorrentes",groups:groupedPayables.filter(g=>g.source==="Conta recorrente")},
+    {id:"expenses",title:"Despesas",subtitle:"Inclui despesas avulsas e faturas de cartão",groups:groupedPayables.filter(g=>g.source==="Despesa avulsa"||g.source==="Fatura de cartão")}
+  ].filter(section=>section.groups.length>0);
   const togglePayableGroup=(id:string)=>setExpandedPayableGroups(current=>({...current,[id]:!current[id]}));
   const openPayablePayment=async(item:PayableItem)=>{
     if(!client||!family?.id)return;
@@ -1084,19 +1089,22 @@ export default function App() {
             <article className="metric-card"><div className="metric-label">PAGO NO MÊS</div><strong className="positive-text">{money(payables.filter(p=>p.dueOn.slice(0,7)===isoDate(selectedMonth).slice(0,7)).reduce((s,p)=>s+p.paid,0))}</strong><small>Compromissos quitados</small></article>
           </div>
           <div className="panel module-list"><div className="panel-heading"><div><h3>Compromissos financeiros</h3><p>O saldo considera pagamentos parciais registrados.</p></div><label>Exibir<select value={payablesFilter} onChange={e=>setPayablesFilter(e.target.value as typeof payablesFilter)}><option value="open">Todas em aberto</option><option value="month">Este mês</option><option value="overdue">Vencidas</option><option value="paid">Pagas</option><option value="all">Todas</option></select></label></div>
-            {groupedPayables.length?
-              groupedPayables.map(group=><div className="payable-group" key={group.id}>
-                <button type="button" className="transaction-row payable-row payable-group-row" aria-expanded={!!expandedPayableGroups[group.id]} onClick={()=>togglePayableGroup(group.id)}>
-                  <div className="transaction-description"><span className="payable-expand-icon">{expandedPayableGroups[group.id]?"▾":"▸"}</span><div><strong>{group.title}</strong><small>{group.source} · {group.items.length} competência(s) · {dateBR(group.items[0].dueOn)} a {dateBR(group.items[group.items.length-1].dueOn)}</small></div></div>
-                  <div><small>Em aberto</small><strong className={group.openCurrentAndPast>0?"negative-text":"positive-text"}>{money(group.openCurrentAndPast)}</strong></div>
-                  <div><small>Pago</small><strong className="positive-text">{money(group.paid)}</strong></div>
-                  <div><small>Valor acumulado</small><strong className={group.outstanding>0?"negative-text":"positive-text"}>{money(group.outstanding)}</strong></div>
-                  <span className={group.outstanding<=0.009?"status-paid":"status-pending"}>{group.outstanding<=0.009?"Quitada":group.items.some(p=>p.status==="open"&&p.dueOn<isoDate(new Date()))?"Com vencidas":"Em aberto"}</span>
-                </button>
-                {expandedPayableGroups[group.id]&&<div className="payable-details"><div className="payable-detail-head"><strong>Detalhamento mês a mês</strong><span>{group.items.length} competência(s)</span></div>
-                  {group.items.map(item=><div className="payable-detail-row" key={item.id}><div><strong>{monthLabel(new Date(item.dueOn+"T12:00:00"))}</strong><small>Vencimento {dateBR(item.dueOn)} · {item.status==="paid"?"Paga":item.dueOn<isoDate(new Date())?"Vencida":"Em aberto"}</small></div><div><small>Valor</small><strong>{money(item.total)}</strong></div><div><small>Pago</small><strong className="positive-text">{money(item.paid)}</strong></div><div><small>Saldo</small><strong className={item.outstanding>0?"negative-text":"positive-text"}>{money(item.outstanding)}</strong></div><div className="row-actions"><button type="button" onClick={()=>{setEditingPayable(item);setPayableEditAmount(item.total.toFixed(2));setPayableEditDueOn(item.dueOn);}}>Editar valor</button>{item.status==="open"&&<button type="button" onClick={()=>void openPayablePayment(item)}>Lançar pagamento</button>}</div></div>)}
-                </div>}
-              </div>)
+            {payableSections.length?
+              payableSections.map(section=><section className="payable-section" key={section.id}>
+                <div className="panel-heading payable-section-heading"><div><h3>{section.title}</h3>{section.subtitle&&<p>{section.subtitle}</p>}<small>{section.groups.length} grupo(s) · {section.groups.reduce((sum,g)=>sum+g.items.length,0)} lançamento(s)</small></div><strong>{money(section.groups.reduce((sum,g)=>sum+g.openCurrentAndPast,0))} <small>em aberto</small></strong></div>
+                {section.groups.map(group=><div className="payable-group" key={group.id}>
+                  <button type="button" className="transaction-row payable-row payable-group-row" aria-expanded={!!expandedPayableGroups[group.id]} onClick={()=>togglePayableGroup(group.id)}>
+                    <div className="transaction-description"><span className="payable-expand-icon">{expandedPayableGroups[group.id]?"▾":"▸"}</span><div><strong>{group.title}</strong><small>{group.source} · {group.items.length} competência(s) · {dateBR(group.items[0].dueOn)} a {dateBR(group.items[group.items.length-1].dueOn)}</small></div></div>
+                    <div><small>Em aberto</small><strong className={group.openCurrentAndPast>0?"negative-text":"positive-text"}>{money(group.openCurrentAndPast)}</strong></div>
+                    <div><small>Pago</small><strong className="positive-text">{money(group.paid)}</strong></div>
+                    <div><small>Valor acumulado</small><strong className={group.outstanding>0?"negative-text":"positive-text"}>{money(group.outstanding)}</strong></div>
+                    <span className={group.outstanding<=0.009?"status-paid":"status-pending"}>{group.outstanding<=0.009?"Quitada":group.items.some(p=>p.status==="open"&&p.dueOn<isoDate(new Date()))?"Com vencidas":"Em aberto"}</span>
+                  </button>
+                  {expandedPayableGroups[group.id]&&<div className="payable-details"><div className="payable-detail-head"><strong>Detalhamento mês a mês</strong><span>{group.items.length} competência(s)</span></div>
+                    {group.items.map(item=><div className="payable-detail-row" key={item.id}><div><strong>{monthLabel(new Date(item.dueOn+"T12:00:00"))}</strong><small>Vencimento {dateBR(item.dueOn)} · {item.status==="paid"?"Paga":item.dueOn<isoDate(new Date())?"Vencida":"Em aberto"}</small></div><div><small>Valor</small><strong>{money(item.total)}</strong></div><div><small>Pago</small><strong className="positive-text">{money(item.paid)}</strong></div><div><small>Saldo</small><strong className={item.outstanding>0?"negative-text":"positive-text"}>{money(item.outstanding)}</strong></div><div className="row-actions"><button type="button" onClick={()=>{setEditingPayable(item);setPayableEditAmount(item.total.toFixed(2));setPayableEditDueOn(item.dueOn);}}>Editar valor</button>{item.status==="open"&&<button type="button" onClick={()=>void openPayablePayment(item)}>Lançar pagamento</button>}</div></div>)}
+                  </div>}
+                </div>)}
+              </section>)
               :<div className="empty-state"><strong>Nenhum compromisso encontrado</strong><p>Não há contas para o filtro selecionado.</p></div>}
           </div>
           <p className="form-hint">Despesas avulsas pendentes e parcialmente pagas também aparecem aqui. As parcelas de empréstimos são estimadas mensalmente a partir da data inicial e do vencimento cadastrado; pagamentos são associados ao mês em que foram registrados. Faturas e recorrências usam seus próprios vencimentos e históricos. Esta central consolida os dados sem criar lançamentos duplicados.</p>
