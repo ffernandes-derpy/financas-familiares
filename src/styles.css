@@ -334,3 +334,14 @@
 .metric-card-clickable.metric-card-selected{border:2px solid #2d6fa8;box-shadow:0 0 0 3px #2d6fa81c,0 5px 16px #18365412;padding:17px 17px 14px;background:#f1f7fc}
 .metric-card-clickable.metric-card-selected .metric-label{color:#245b88}
 .metric-card-clickable.metric-card-selected>small{color:#456984}
+
+
+/* Tooltip de detalhes de empréstimos na Central de Contas a Pagar */
+.payable-group-row{position:relative}
+.payable-debt-tooltip{position:absolute;left:44px;top:calc(100% + 5px);z-index:30;width:min(340px,calc(100vw - 110px));padding:13px 15px;background:var(--surface,#fff);border:1px solid var(--border,#dce4ec);border-radius:11px;box-shadow:0 12px 30px #172f4b24;display:grid;gap:8px;text-align:left;white-space:normal;opacity:0;visibility:hidden;pointer-events:none;transform:translateY(-4px);transition:opacity .16s ease 1.2s,transform .16s ease 1.2s,visibility 0s linear 1.36s}
+.payable-group-row:hover .payable-debt-tooltip,.payable-group-row:focus-visible .payable-debt-tooltip{opacity:1;visibility:visible;transform:translateY(0);transition-delay:1.2s,1.2s,1.2s}
+.payable-debt-tooltip>strong{font:750 12px Manrope,sans-serif;color:var(--text-primary,#25394e);padding-bottom:3px}
+.payable-debt-tooltip>div{display:flex;align-items:center;justify-content:space-between;gap:12px;font-size:11px}
+.payable-debt-tooltip>div span{color:var(--text-secondary,#82909e)}
+.payable-debt-tooltip>div b{color:var(--text-primary,#34495e);font-size:11px;white-space:nowrap}
+@media(max-width:760px){.payable-debt-tooltip{left:8px;width:min(320px,calc(100vw - 100px))}}
