@@ -712,13 +712,14 @@ export default function App() {
   const currentPayablesMonth=isoDate(monthStart(new Date())).slice(0,7);
   const groupedPayables=Array.from(filteredPayables.reduce((map,item)=>{
     const allItems=payables.filter(p=>p.groupId===item.groupId);
+    const summaryItems=["overdue","due-month-open","paid-month"].includes(payablesFilter)?filteredPayables.filter(p=>p.groupId===item.groupId):allItems;
     const current=map.get(item.groupId);
     if(current){current.items.push(item);}
     else map.set(item.groupId,{
       id:item.groupId,title:item.title,source:item.source,items:[item],
-      openCurrentAndPast:allItems.filter(p=>p.dueOn.slice(0,7)<=currentPayablesMonth).reduce((sum,p)=>sum+p.outstanding,0),
-      paid:allItems.reduce((sum,p)=>sum+p.paid,0),
-      outstanding:allItems.filter(p=>item.source!=="Conta recorrente"||item.accumulateFuture||p.dueOn.slice(0,7)<=currentPayablesMonth).reduce((sum,p)=>sum+p.outstanding,0)
+      openCurrentAndPast:summaryItems.filter(p=>p.dueOn.slice(0,7)<=currentPayablesMonth).reduce((sum,p)=>sum+p.outstanding,0),
+      paid:summaryItems.reduce((sum,p)=>sum+p.paid,0),
+      outstanding:summaryItems.filter(p=>item.source!=="Conta recorrente"||p.accumulateFuture||p.dueOn.slice(0,7)<=currentPayablesMonth).reduce((sum,p)=>sum+p.outstanding,0)
     });
     return map;
   },new Map<string,{id:string;title:string;source:PayableItem["source"];items:PayableItem[];openCurrentAndPast:number;paid:number;outstanding:number}>()).values()).sort((a,b)=>a.title.localeCompare(b.title));
