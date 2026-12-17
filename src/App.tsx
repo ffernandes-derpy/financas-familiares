@@ -681,7 +681,7 @@ export default function App() {
       if(invoiceIds.length){
         const [chargeResult,paymentResult]=await Promise.all([
           client.from("invoice_charges").select("invoice_id,amount").eq("family_id",family.id).in("invoice_id",invoiceIds),
-          client.from("credit_card_invoice_payments").select("invoice_id,amount").eq("family_id",family.id).in("invoice_id",invoiceIds)
+          client.from("credit_card_invoice_payments").select("invoice_id,amount,paid_on").eq("family_id",family.id).in("invoice_id",invoiceIds)
         ]);
         if(chargeResult.error)throw chargeResult.error;if(paymentResult.error)throw paymentResult.error;charges=chargeResult.data??[];payments=paymentResult.data??[];
       }
@@ -692,7 +692,7 @@ export default function App() {
          rows.push({id:"invoice-"+invoice.id,groupId:"card-"+invoice.credit_card_id,title:(cards.get(invoice.credit_card_id)||"Cartão"),source:"Fatura de cartão",sourceId:invoice.id,dueOn:invoice.due_on,total,paid,outstanding,status:outstanding<=0.009?"paid":"open",paymentEvents});
       }
       const linkedTransactionIds=new Set([...(invoiceLinkedResult.data??[]).map(x=>x.transaction_id),...(recurringLinkedResult.data??[]).map(x=>x.transaction_id)].filter(Boolean));
-      for(const expense of transactionResult.data??[]){if(linkedTransactionIds.has(expense.id))continue;const total=Number(expense.amount);const paid=Math.min(total,Math.max(0,Number(expense.paid_amount??0)));const outstanding=Math.max(0,total-paid);const dueOn=expense.due_on||expense.occurred_on;let paymentEvents=(transactionPaymentResult.data??[]).filter(p=>p.transaction_id===expense.id).map(p=>({paidOn:p.paid_on,amount:Number(p.amount)}));if(!paymentEvents.length&&paid>0&&expense.payment_status==="paid")paymentEvents=[{paidOn:expense.occurred_on,amount:paid}];rows.push({id:"transaction-"+expense.id,groupId:"transaction-"+expense.id,title:expense.description,source:"Despesa avulsa",sourceId:expense.id,dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open",paymentEvents});
+      for(const expense of transactionResult.data??[]){if(linkedTransactionIds.has(expense.id))continue;const total=Number(expense.amount);const paid=Math.min(total,Math.max(0,Number(expense.paid_amount??0)));const outstanding=Math.max(0,total-paid);const dueOn=expense.due_on||expense.occurred_on;let paymentEvents=(transactionPaymentResult.data??[]).filter(p=>p.transaction_id===expense.id).map(p=>({paidOn:p.paid_on,amount:Number(p.amount)}));if(!paymentEvents.length&&paid>0&&expense.payment_status==="paid")paymentEvents=[{paidOn:expense.occurred_on,amount:paid}];rows.push({id:"transaction-"+expense.id,groupId:"transaction-"+expense.id,title:expense.description,source:"Despesa avulsa",sourceId:expense.id,dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open",paymentEvents});}
       const occurrenceMap=new Map<string,number>();
       (occurrenceResult.data??[]).filter(o=>o.paid_on).forEach(o=>{const key=o.recurring_bill_id+"|"+o.due_on;occurrenceMap.set(key,(occurrenceMap.get(key)??0)+Number(o.amount));});
       for(const bill of billResult.data??[]){
