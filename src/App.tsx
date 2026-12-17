@@ -30,7 +30,8 @@ type CashflowSource = {
 };
 type ReportData = { transactions:Transaction[]; budgets:Array<{reference_month:string;planned_amount:number|string}>; debtPayments:Array<{amount:number|string;paid_on:string}>; invoicePayments:Array<{amount:number|string;paid_on:string}>; charges:Array<{amount:number|string;charged_on:string}> };
 type FinancialAlert = { id:string; title:string; description:string; dueOn:string|null; amount:number; severity:"overdue"|"upcoming"|"warning"; source:string };
-type PayableItem = { id:string; groupId:string; title:string; source:"Empréstimo"|"Fatura de cartão"|"Conta recorrente"|"Despesa avulsa"; sourceId:string; dueOn:string; total:number; paid:number; outstanding:number; status:"open"|"paid"; accumulateFuture?:boolean };
+type PaymentEvent = { paidOn:string; amount:number };
+type PayableItem = { id:string; groupId:string; title:string; source:"Empréstimo"|"Fatura de cartão"|"Conta recorrente"|"Despesa avulsa"; sourceId:string; dueOn:string; total:number; paid:number; outstanding:number; status:"open"|"paid"; accumulateFuture?:boolean; paymentEvents:PaymentEvent[] };
 
 type BankImportRow = { id:string; date:string; description:string; amount:number; kind:"income"|"expense"; category_id:string|null; duplicate:boolean; account_id:string };
 const normalizeImportText=(value:string)=>value.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]/g,"").slice(0,100);
@@ -350,7 +351,7 @@ export default function App() {
       if(invoiceIds.length){
         const [chargeResult,paymentResult]=await Promise.all([
           client.from("invoice_charges").select("invoice_id,amount").eq("family_id",family.id).in("invoice_id",invoiceIds),
-          client.from("credit_card_invoice_payments").select("invoice_id,amount").eq("family_id",family.id).in("invoice_id",invoiceIds)
+          client.from("credit_card_invoice_payments").select("invoice_id,amount,paid_on").eq("family_id",family.id).in("invoice_id",invoiceIds)
         ]);
         if(chargeResult.error)throw chargeResult.error;if(paymentResult.error)throw paymentResult.error;
         chargeRows=chargeResult.data??[];invoicePaymentRows=paymentResult.data??[];
@@ -643,7 +644,7 @@ export default function App() {
     if(!client||!family?.id)return;
     setPayablesLoading(true);setPayablesError("");
     try{
-      const [debtResult,debtPaymentResult,invoiceResult,cardResult,billResult,occurrenceResult,transactionResult,invoiceLinkedResult,recurringLinkedResult,overrideResult]=await Promise.all([
+      const [debtResult,debtPaymentResult,invoiceResult,cardResult,billResult,occurrenceResult,transactionResult,invoiceLinkedResult,recurringLinkedResult,overrideResult,transactionPaymentResult]=await Promise.all([
         client.from("debts").select("id,creditor,description,monthly_amount,due_day,start_date,end_date,active").eq("family_id",family.id),
         client.from("debt_payments").select("debt_id,amount,paid_on,due_on").eq("family_id",family.id),
         client.from("credit_card_invoices").select("id,credit_card_id,original_amount,due_on").eq("family_id",family.id),
@@ -653,9 +654,10 @@ export default function App() {
         client.from("transactions").select("id,kind,description,amount,occurred_on,due_on,payment_status,paid_amount").eq("family_id",family.id).eq("kind","expense"),
         client.from("credit_card_invoice_payments").select("transaction_id").eq("family_id",family.id).not("transaction_id","is",null),
         client.from("recurring_bill_occurrences").select("transaction_id").eq("family_id",family.id).not("transaction_id","is",null),
-        client.from("payable_installment_overrides").select("source_type,source_id,due_on,amount").eq("family_id",family.id)
+        client.from("payable_installment_overrides").select("source_type,source_id,due_on,amount").eq("family_id",family.id),
+        client.from("transaction_payments").select("transaction_id,amount,paid_on").eq("family_id",family.id)
       ]);
-      const failed=[debtResult,debtPaymentResult,invoiceResult,cardResult,billResult,occurrenceResult,transactionResult,invoiceLinkedResult,recurringLinkedResult,overrideResult].find(x=>x.error);
+      const failed=[debtResult,debtPaymentResult,invoiceResult,cardResult,billResult,occurrenceResult,transactionResult,invoiceLinkedResult,recurringLinkedResult,overrideResult,transactionPaymentResult].find(x=>x.error);
       if(failed?.error)throw failed.error;
       const rows:PayableItem[]=[];const today=new Date();const currentMonth=monthStart(today);
       const debtPaid=new Map<string,number>();
@@ -670,11 +672,12 @@ export default function App() {
           const dueOn=isoDate(new Date(month.getFullYear(),month.getMonth(),Math.min(Number(debt.due_day),new Date(month.getFullYear(),month.getMonth()+1,0).getDate())));
           if(dueOn<debt.start_date||(debt.end_date&&dueOn>debt.end_date))continue;
           const total=Number(debt.monthly_amount);const paid=Math.min(total,debtPaid.get(debt.id+"|"+dueOn.slice(0,7))??0);const outstanding=Math.max(0,total-paid);
-          rows.push({id:"debt-"+debt.id+"-"+dueOn,groupId:"debt-"+debt.id,title:(debt.creditor||"Credor")+" · "+(debt.description||"Parcela"),source:"Empréstimo",sourceId:debt.id,dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open"});
+          const paymentEvents=(debtPaymentResult.data??[]).filter(p=>p.debt_id===debt.id&&(p.due_on||p.paid_on).slice(0,7)===dueOn.slice(0,7)).map(p=>({paidOn:p.paid_on,amount:Number(p.amount)}));
+           rows.push({id:"debt-"+debt.id+"-"+dueOn,groupId:"debt-"+debt.id,title:(debt.creditor||"Credor")+" · "+(debt.description||"Parcela"),source:"Empréstimo",sourceId:debt.id,dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open",paymentEvents});
         }
       }
       const cards=new Map((cardResult.data??[]).map(c=>[c.id,c.name]));const invoiceRows=invoiceResult.data??[];const invoiceIds=invoiceRows.map(i=>i.id);
-      let charges:Array<{invoice_id:string;amount:number|string}>=[];let payments:Array<{invoice_id:string;amount:number|string}>=[];
+      let charges:Array<{invoice_id:string;amount:number|string}>=[];let payments:Array<{invoice_id:string;amount:number|string;paid_on:string}>=[];
       if(invoiceIds.length){
         const [chargeResult,paymentResult]=await Promise.all([
           client.from("invoice_charges").select("invoice_id,amount").eq("family_id",family.id).in("invoice_id",invoiceIds),
@@ -685,10 +688,11 @@ export default function App() {
       for(const invoice of invoiceRows){
         const total=Number(invoice.original_amount)+charges.filter(c=>c.invoice_id===invoice.id).reduce((sum,c)=>sum+Number(c.amount),0);
         const paid=payments.filter(p=>p.invoice_id===invoice.id).reduce((sum,p)=>sum+Number(p.amount),0);const outstanding=Math.max(0,total-paid);
-        rows.push({id:"invoice-"+invoice.id,groupId:"card-"+invoice.credit_card_id,title:(cards.get(invoice.credit_card_id)||"Cartão"),source:"Fatura de cartão",sourceId:invoice.id,dueOn:invoice.due_on,total,paid,outstanding,status:outstanding<=0.009?"paid":"open"});
+        const paymentEvents=payments.filter(p=>p.invoice_id===invoice.id).map(p=>({paidOn:p.paid_on,amount:Number(p.amount)}));
+         rows.push({id:"invoice-"+invoice.id,groupId:"card-"+invoice.credit_card_id,title:(cards.get(invoice.credit_card_id)||"Cartão"),source:"Fatura de cartão",sourceId:invoice.id,dueOn:invoice.due_on,total,paid,outstanding,status:outstanding<=0.009?"paid":"open",paymentEvents});
       }
       const linkedTransactionIds=new Set([...(invoiceLinkedResult.data??[]).map(x=>x.transaction_id),...(recurringLinkedResult.data??[]).map(x=>x.transaction_id)].filter(Boolean));
-      for(const expense of transactionResult.data??[]){if(linkedTransactionIds.has(expense.id)||expense.payment_status==="paid")continue;const total=Number(expense.amount);const paid=Math.min(total,Math.max(0,Number(expense.paid_amount??0)));const outstanding=Math.max(0,total-paid);const dueOn=expense.due_on||expense.occurred_on;rows.push({id:"transaction-"+expense.id,groupId:"transaction-"+expense.id,title:expense.description,source:"Despesa avulsa",sourceId:expense.id,dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open"});}
+      for(const expense of transactionResult.data??[]){if(linkedTransactionIds.has(expense.id))continue;const total=Number(expense.amount);const paid=Math.min(total,Math.max(0,Number(expense.paid_amount??0)));const outstanding=Math.max(0,total-paid);const dueOn=expense.due_on||expense.occurred_on;let paymentEvents=(transactionPaymentResult.data??[]).filter(p=>p.transaction_id===expense.id).map(p=>({paidOn:p.paid_on,amount:Number(p.amount)}));if(!paymentEvents.length&&paid>0&&expense.payment_status==="paid")paymentEvents=[{paidOn:expense.occurred_on,amount:paid}];rows.push({id:"transaction-"+expense.id,groupId:"transaction-"+expense.id,title:expense.description,source:"Despesa avulsa",sourceId:expense.id,dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open",paymentEvents});
       const occurrenceMap=new Map<string,number>();
       (occurrenceResult.data??[]).filter(o=>o.paid_on).forEach(o=>{const key=o.recurring_bill_id+"|"+o.due_on;occurrenceMap.set(key,(occurrenceMap.get(key)??0)+Number(o.amount));});
       for(const bill of billResult.data??[]){
@@ -699,7 +703,8 @@ export default function App() {
           if(!bill.active&&month>currentMonth)break;
           const dueOn=recurringDueDate(bill as RecurringBill,month);if(!dueOn)continue;
           const total=Number(bill.amount);const paid=occurrenceMap.get(bill.id+"|"+dueOn)??0;const outstanding=Math.max(0,total-paid);
-          rows.push({id:"bill-"+bill.id+"-"+dueOn,groupId:"bill-"+bill.id,title:bill.description,source:"Conta recorrente",sourceId:bill.id,dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open",accumulateFuture:Boolean(bill.accumulate_future_installments)});
+          const paymentEvents=(occurrenceResult.data??[]).filter(o=>o.recurring_bill_id===bill.id&&o.due_on===dueOn&&o.paid_on).map(o=>({paidOn:o.paid_on,amount:Number(o.amount)}));
+           rows.push({id:"bill-"+bill.id+"-"+dueOn,groupId:"bill-"+bill.id,title:bill.description,source:"Conta recorrente",sourceId:bill.id,dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open",accumulateFuture:Boolean(bill.accumulate_future_installments),paymentEvents});
         }
       }
       for(const row of rows){const override=(overrideResult.data??[]).find(o=>o.source_type===row.source&&o.source_id===row.sourceId&&o.due_on===row.dueOn);if(override){row.total=Number(override.amount);row.paid=Math.min(row.total,row.paid);row.outstanding=Math.max(0,row.total-row.paid);row.status=row.outstanding<=0.009?"paid":"open";}else if(row.source==="Conta recorrente"){row.paid=Math.min(row.total,row.paid);row.outstanding=Math.max(0,row.total-row.paid);row.status=row.outstanding<=0.009?"paid":"open";}}
@@ -708,7 +713,9 @@ export default function App() {
     finally{setPayablesLoading(false);}
   };
   useEffect(()=>{if(activeView==="payables")void refreshPayablesData();},[activeView,selectedMonth,family?.id]);
-  const filteredPayables=payables.filter(p=>payablesFilter==="open"?p.status==="open":payablesFilter==="month"?p.dueOn.slice(0,7)===isoDate(selectedMonth).slice(0,7):payablesFilter==="due-month-open"?p.status==="open"&&p.dueOn.slice(0,7)===isoDate(selectedMonth).slice(0,7):payablesFilter==="overdue"?p.status==="open"&&p.dueOn<isoDate(new Date()):payablesFilter==="paid-month"?p.dueOn.slice(0,7)===isoDate(selectedMonth).slice(0,7)&&p.paid>0:payablesFilter==="paid"?p.status==="paid":true);
+  const paidMonthKey=isoDate(selectedMonth).slice(0,7);
+   const paidInSelectedMonth=(p:PayableItem)=>p.paymentEvents.filter(event=>event.paidOn.slice(0,7)===paidMonthKey).reduce((sum,event)=>sum+event.amount,0);
+   const filteredPayables=payables.filter(p=>payablesFilter==="open"?p.status==="open":payablesFilter==="month"?p.dueOn.slice(0,7)===paidMonthKey:payablesFilter==="due-month-open"?p.status==="open"&&p.dueOn.slice(0,7)===paidMonthKey:payablesFilter==="overdue"?p.status==="open"&&p.dueOn<isoDate(new Date()):payablesFilter==="paid-month"?paidInSelectedMonth(p)>0:payablesFilter==="paid"?p.status==="paid":true);
   const currentPayablesMonth=isoDate(monthStart(new Date())).slice(0,7);
   const groupedPayables=Array.from(filteredPayables.reduce((map,item)=>{
     const allItems=payables.filter(p=>p.groupId===item.groupId);
@@ -1086,7 +1093,7 @@ await refreshLinkedFinancialViews();await refreshDebtData();await refreshPayable
             <article role="button" tabIndex={0} aria-pressed={payablesFilter==="open"} onClick={()=>setPayablesFilter(current=>current==="open"?"all":"open")} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();setPayablesFilter(current=>current==="open"?"all":"open");}}} className={"metric-card metric-card-clickable"+(payablesFilter==="open"?" metric-card-selected":"")}><div className="metric-label">TOTAL EM ABERTO</div><strong className="negative-text">{money(payables.filter(p=>p.status==="open").reduce((s,p)=>s+p.outstanding,0))}</strong><small>Todos os períodos · Clique para filtrar</small></article>
             <article role="button" tabIndex={0} aria-pressed={payablesFilter==="overdue"} onClick={()=>setPayablesFilter(current=>current==="overdue"?"all":"overdue")} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();setPayablesFilter(current=>current==="overdue"?"all":"overdue");}}} className={"metric-card metric-card-clickable"+(payablesFilter==="overdue"?" metric-card-selected":"")}><div className="metric-label">VENCIDO</div><strong className="negative-text">{money(payables.filter(p=>p.status==="open"&&p.dueOn<isoDate(new Date())).reduce((s,p)=>s+p.outstanding,0))}</strong><small>Vencimentos anteriores a hoje · Clique para filtrar</small></article>
             <article role="button" tabIndex={0} aria-pressed={payablesFilter==="due-month-open"} onClick={()=>setPayablesFilter(current=>current==="due-month-open"?"all":"due-month-open")} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();setPayablesFilter(current=>current==="due-month-open"?"all":"due-month-open");}}} className={"metric-card metric-card-clickable"+(payablesFilter==="due-month-open"?" metric-card-selected":"")}><div className="metric-label">VENCE NO MÊS</div><strong>{money(payables.filter(p=>p.status==="open"&&p.dueOn.slice(0,7)===isoDate(selectedMonth).slice(0,7)).reduce((s,p)=>s+p.outstanding,0))}</strong><small>{monthLabel(selectedMonth)} · Clique para filtrar</small></article>
-            <article role="button" tabIndex={0} aria-pressed={payablesFilter==="paid-month"} onClick={()=>setPayablesFilter(current=>current==="paid-month"?"all":"paid-month")} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();setPayablesFilter(current=>current==="paid-month"?"all":"paid-month");}}} className={"metric-card metric-card-clickable"+(payablesFilter==="paid-month"?" metric-card-selected":"")}><div className="metric-label">PAGO NO MÊS</div><strong className="positive-text">{money(payables.filter(p=>p.dueOn.slice(0,7)===isoDate(selectedMonth).slice(0,7)).reduce((s,p)=>s+p.paid,0))}</strong><small>{monthLabel(selectedMonth)} · Clique para filtrar</small></article>
+            <article role="button" tabIndex={0} aria-pressed={payablesFilter==="paid-month"} onClick={()=>setPayablesFilter(current=>current==="paid-month"?"all":"paid-month")} onKeyDown={e=>{if(e.key==="Enter"||e.key===" "){e.preventDefault();setPayablesFilter(current=>current==="paid-month"?"all":"paid-month");}}} className={"metric-card metric-card-clickable"+(payablesFilter==="paid-month"?" metric-card-selected":"")}><div className="metric-label">PAGO NO MÊS</div><strong className="positive-text">{money(payables.reduce((sum,p)=>sum+paidInSelectedMonth(p),0))}</strong><small>{monthLabel(selectedMonth)} · Clique para filtrar</small></article>
           </div>
           <div className="panel module-list"><div className="panel-heading"><div><h3>Compromissos financeiros</h3><p>O saldo considera pagamentos parciais registrados.</p></div><label>Exibir<select value={payablesFilter} onChange={e=>setPayablesFilter(e.target.value as typeof payablesFilter)}><option value="open">Todas em aberto</option><option value="due-month-open">Em aberto no mês</option><option value="month">Este mês (todos os status)</option><option value="overdue">Vencidas</option><option value="paid-month">Com pagamento no mês</option><option value="paid">Pagas</option><option value="all">Todas</option></select></label></div>
             {payableSections.length?
