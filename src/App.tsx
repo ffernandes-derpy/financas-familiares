@@ -698,11 +698,11 @@ export default function App() {
           const month=new Date(earliest.getFullYear(),earliest.getMonth()+offset,1);if(month>new Date(currentMonth.getFullYear(),currentMonth.getMonth()+12,1))break;
           if(!bill.active&&month>currentMonth)break;
           const dueOn=recurringDueDate(bill as RecurringBill,month);if(!dueOn)continue;
-          const total=Number(bill.amount);const paid=Math.min(total,occurrenceMap.get(bill.id+"|"+dueOn)??0);const outstanding=Math.max(0,total-paid);
+          const total=Number(bill.amount);const paid=occurrenceMap.get(bill.id+"|"+dueOn)??0;const outstanding=Math.max(0,total-paid);
           rows.push({id:"bill-"+bill.id+"-"+dueOn,groupId:"bill-"+bill.id,title:bill.description,source:"Conta recorrente",sourceId:bill.id,dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open",accumulateFuture:Boolean(bill.accumulate_future_installments)});
         }
       }
-      for(const row of rows){const override=(overrideResult.data??[]).find(o=>o.source_type===row.source&&o.source_id===row.sourceId&&o.due_on===row.dueOn);if(override){row.total=Number(override.amount);row.outstanding=Math.max(0,row.total-row.paid);row.status=row.outstanding<=0.009?"paid":"open";}}
+      for(const row of rows){const override=(overrideResult.data??[]).find(o=>o.source_type===row.source&&o.source_id===row.sourceId&&o.due_on===row.dueOn);if(override){row.total=Number(override.amount);row.paid=Math.min(row.total,row.paid);row.outstanding=Math.max(0,row.total-row.paid);row.status=row.outstanding<=0.009?"paid":"open";}else if(row.source==="Conta recorrente"){row.paid=Math.min(row.total,row.paid);row.outstanding=Math.max(0,row.total-row.paid);row.status=row.outstanding<=0.009?"paid":"open";}}
       rows.sort((a,b)=>a.dueOn.localeCompare(b.dueOn)||a.title.localeCompare(b.title));setPayables(rows);
     }catch(e){setPayablesError(e instanceof Error?e.message:"Não foi possível consolidar as contas a pagar.");}
     finally{setPayablesLoading(false);}
