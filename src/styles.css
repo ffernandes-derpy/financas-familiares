@@ -329,3 +329,12 @@
  .payable-detail-row{grid-template-columns:1fr 1fr;gap:9px}
  .payable-detail-row>div:first-child{grid-column:1/-1}
 }
+
+
+/* Central de contas a pagar: indicadores interativos */
+.metric-card-clickable{cursor:pointer;transition:border-color .16s ease,box-shadow .16s ease,transform .16s ease;outline:none}
+.metric-card-clickable:hover{border-color:#6b91b8;box-shadow:0 5px 16px #18365418;transform:translateY(-2px)}
+.metric-card-clickable:focus-visible{outline:3px solid #6b91b8;outline-offset:3px}
+.metric-card-clickable.metric-card-selected{border:2px solid #2d6fa8;box-shadow:0 0 0 3px #2d6fa81c,0 5px 16px #18365412;padding:17px 17px 14px;background:#f1f7fc}
+.metric-card-clickable.metric-card-selected .metric-label{color:#245b88}
+.metric-card-clickable.metric-card-selected>small{color:#456984}
