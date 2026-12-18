@@ -345,3 +345,9 @@
 .payable-debt-tooltip>div span{color:var(--text-secondary,#82909e)}
 .payable-debt-tooltip>div b{color:var(--text-primary,#34495e);font-size:11px;white-space:nowrap}
 @media(max-width:760px){.payable-debt-tooltip{left:8px;width:min(320px,calc(100vw - 100px))}}
+
+
+/* Ação de editar/pagar na Central: formulário visível e foco guiado */
+.payable-action-form{scroll-margin-top:clamp(18px,8vh,80px);border:1px solid var(--primary,#54799f);box-shadow:0 0 0 3px color-mix(in srgb,var(--primary,#54799f) 13%,transparent),0 12px 28px #172f4b12;animation:payable-form-appear .22s ease-out}
+.payable-action-form input:focus,.payable-action-form select:focus{outline:2px solid var(--primary,#54799f);outline-offset:1px}
+@keyframes payable-form-appear{from{opacity:.65;transform:translateY(8px)}to{opacity:1;transform:translateY(0)}}
