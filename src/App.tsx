@@ -668,9 +668,10 @@ export default function App() {
       for(const debt of debtResult.data??[]){
         if(!debt.start_date||!debt.due_day||!debt.monthly_amount||Number(debt.monthly_amount)<=0)continue;
         const start=new Date(debt.start_date+"T12:00:00");const earliest=new Date(Math.max(start.getTime(),new Date(currentMonth.getFullYear()-10,currentMonth.getMonth(),1).getTime()));
+        const lastDebtMonth=debt.end_date?new Date(Number(debt.end_date.slice(0,4)),Number(debt.end_date.slice(5,7))-1,1):new Date(currentMonth.getFullYear(),currentMonth.getMonth()+12,1);
         for(let offset=0;offset<133;offset++){
           const month=new Date(earliest.getFullYear(),earliest.getMonth()+offset,1);
-          if(month>new Date(currentMonth.getFullYear(),currentMonth.getMonth()+12,1))break;
+          if(month>lastDebtMonth)break;
           if(!debt.active&&month>currentMonth)break;
           const dueOn=isoDate(new Date(month.getFullYear(),month.getMonth(),Math.min(Number(debt.due_day),new Date(month.getFullYear(),month.getMonth()+1,0).getDate())));
           if(dueOn<debt.start_date||(debt.end_date&&dueOn>debt.end_date))continue;
