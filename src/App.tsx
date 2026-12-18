@@ -671,7 +671,7 @@ export default function App() {
           if(!debt.active&&month>currentMonth)break;
           const dueOn=isoDate(new Date(month.getFullYear(),month.getMonth(),Math.min(Number(debt.due_day),new Date(month.getFullYear(),month.getMonth()+1,0).getDate())));
           if(dueOn<debt.start_date||(debt.end_date&&dueOn>debt.end_date))continue;
-          const total=Number(debt.monthly_amount);const paid=Math.min(total,debtPaid.get(debt.id+"|"+dueOn.slice(0,7))??0);const outstanding=Math.max(0,total-paid);
+          const total=Number(debt.monthly_amount);const paid=debtPaid.get(debt.id+"|"+dueOn.slice(0,7))??0;const outstanding=Math.max(0,total-paid);
           const paymentEvents=(debtPaymentResult.data??[]).filter(p=>p.debt_id===debt.id&&(p.due_on||p.paid_on).slice(0,7)===dueOn.slice(0,7)).map(p=>({paidOn:p.paid_on,amount:Number(p.amount)}));
            rows.push({id:"debt-"+debt.id+"-"+dueOn,groupId:"debt-"+debt.id,title:(debt.creditor||"Credor")+" · "+(debt.description||"Parcela"),source:"Empréstimo",sourceId:debt.id,dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open",debtInfo:{originalAmount:debt.original_amount==null?null:Number(debt.original_amount),currentBalance:debt.current_balance==null?null:Number(debt.current_balance),monthlyAmount:debt.monthly_amount==null?null:Number(debt.monthly_amount),dueDay:debt.due_day==null?null:Number(debt.due_day),endDate:debt.end_date??null},paymentEvents});
         }
@@ -707,7 +707,7 @@ export default function App() {
            rows.push({id:"bill-"+bill.id+"-"+dueOn,groupId:"bill-"+bill.id,title:bill.description,source:"Conta recorrente",sourceId:bill.id,dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open",accumulateFuture:Boolean(bill.accumulate_future_installments),paymentEvents});
         }
       }
-      for(const row of rows){const override=(overrideResult.data??[]).find(o=>o.source_type===row.source&&o.source_id===row.sourceId&&o.due_on===row.dueOn);if(override){row.total=Number(override.amount);row.paid=Math.min(row.total,row.paid);row.outstanding=Math.max(0,row.total-row.paid);row.status=row.outstanding<=0.009?"paid":"open";}else if(row.source==="Conta recorrente"){row.paid=Math.min(row.total,row.paid);row.outstanding=Math.max(0,row.total-row.paid);row.status=row.outstanding<=0.009?"paid":"open";}}
+      for(const row of rows){const override=(overrideResult.data??[]).find(o=>o.source_type===row.source&&o.source_id===row.sourceId&&o.due_on===row.dueOn);if(override){row.total=Number(override.amount);row.paid=Math.min(row.total,row.paid);row.outstanding=Math.max(0,row.total-row.paid);row.status=row.outstanding<=0.009?"paid":"open";}else if(row.source==="Empréstimo"||row.source==="Conta recorrente"){row.paid=Math.min(row.total,row.paid);row.outstanding=Math.max(0,row.total-row.paid);row.status=row.outstanding<=0.009?"paid":"open";}}
       rows.sort((a,b)=>a.dueOn.localeCompare(b.dueOn)||a.title.localeCompare(b.title));setPayables(rows);
     }catch(e){setPayablesError(e instanceof Error?e.message:"Não foi possível consolidar as contas a pagar.");}
     finally{setPayablesLoading(false);}
