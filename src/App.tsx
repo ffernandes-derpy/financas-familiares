@@ -696,9 +696,9 @@ export default function App() {
          rows.push({id:"invoice-"+invoice.id,groupId:"card-"+invoice.credit_card_id,title:(cards.get(invoice.credit_card_id)||"Cartão"),source:"Fatura de cartão",sourceId:invoice.id,dueOn:invoice.due_on,total,paid,outstanding,status:outstanding<=0.009?"paid":"open",paymentEvents});
       }
       const linkedTransactionIds=new Set([...(invoiceLinkedResult.data??[]).map(x=>x.transaction_id),...(recurringLinkedResult.data??[]).map(x=>x.transaction_id)].filter(Boolean));
-      for(const expense of transactionResult.data??[]){if(linkedTransactionIds.has(expense.id))continue;const total=Number(expense.amount);const paid=Math.min(total,Math.max(0,Number(expense.paid_amount??0)));const outstanding=Math.max(0,total-paid);const dueOn=expense.due_on||expense.occurred_on;let paymentEvents=(transactionPaymentResult.data??[]).filter(p=>p.transaction_id===expense.id).map(p=>({paidOn:p.paid_on,amount:Number(p.amount)}));if(!paymentEvents.length&&paid>0&&expense.payment_status==="paid")paymentEvents=[{paidOn:expense.occurred_on,amount:paid}];rows.push({id:"transaction-"+expense.id,groupId:"transaction-"+expense.id,title:expense.description,source:"Despesa avulsa",sourceId:expense.id,dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open",paymentEvents});}
+      for(const expense of transactionResult.data??[]){if(linkedTransactionIds.has(expense.id))continue;const total=Number(expense.amount);const paymentHistory=(transactionPaymentResult.data??[]).filter(p=>p.transaction_id===expense.id);const historyPaid=paymentHistory.reduce((sum,p)=>sum+Number(p.amount),0);const recordedPaid=Math.max(Number(expense.paid_amount??0),historyPaid);const paid=expense.payment_status==="paid"?total:Math.min(total,Math.max(0,recordedPaid));const outstanding=Math.max(0,total-paid);const dueOn=expense.due_on||expense.occurred_on;let paymentEvents=paymentHistory.map(p=>({paidOn:p.paid_on,amount:Number(p.amount)}));if(!paymentEvents.length&&paid>0&&expense.payment_status==="paid")paymentEvents=[{paidOn:expense.occurred_on,amount:paid}];rows.push({id:"transaction-"+expense.id,groupId:"transaction-"+expense.id,title:expense.description,source:"Despesa avulsa",sourceId:expense.id,dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open",paymentEvents});}
       const occurrenceMap=new Map<string,number>();
-      (occurrenceResult.data??[]).filter(o=>o.paid_on).forEach(o=>{const key=o.recurring_bill_id+"|"+o.due_on;occurrenceMap.set(key,(occurrenceMap.get(key)??0)+Number(o.amount));});
+      (occurrenceResult.data??[]).filter(o=>o.paid_on).forEach(o=>{const key=o.recurring_bill_id+"|"+o.due_on.slice(0,7);occurrenceMap.set(key,(occurrenceMap.get(key)??0)+Number(o.amount));});
       for(const bill of billResult.data??[]){
         if(!bill.start_date)continue;
         const start=new Date(bill.start_date+"T12:00:00");const earliest=new Date(Math.max(start.getTime(),new Date(currentMonth.getFullYear()-10,currentMonth.getMonth(),1).getTime()));
@@ -706,8 +706,8 @@ export default function App() {
           const month=new Date(earliest.getFullYear(),earliest.getMonth()+offset,1);if(month>new Date(currentMonth.getFullYear(),currentMonth.getMonth()+12,1))break;
           if(!bill.active&&month>currentMonth)break;
           const dueOn=recurringDueDate(bill as RecurringBill,month);if(!dueOn)continue;
-          const total=Number(bill.amount);const paid=occurrenceMap.get(bill.id+"|"+dueOn)??0;const outstanding=Math.max(0,total-paid);
-          const paymentEvents=(occurrenceResult.data??[]).filter(o=>o.recurring_bill_id===bill.id&&o.due_on===dueOn&&o.paid_on).map(o=>({paidOn:o.paid_on,amount:Number(o.amount)}));
+          const total=Number(bill.amount);const paid=occurrenceMap.get(bill.id+"|"+dueOn.slice(0,7))??0;const outstanding=Math.max(0,total-paid);
+          const paymentEvents=(occurrenceResult.data??[]).filter(o=>o.recurring_bill_id===bill.id&&o.due_on.slice(0,7)===dueOn.slice(0,7)&&o.paid_on).map(o=>({paidOn:o.paid_on,amount:Number(o.amount)}));
            rows.push({id:"bill-"+bill.id+"-"+dueOn,groupId:"bill-"+bill.id,title:bill.description,source:"Conta recorrente",sourceId:bill.id,dueOn,total,paid,outstanding,status:outstanding<=0.009?"paid":"open",accumulateFuture:Boolean(bill.accumulate_future_installments),paymentEvents});
         }
       }
