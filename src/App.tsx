@@ -18,15 +18,17 @@ type Card = { id: string; name: string; issuer: string | null; credit_limit: num
 type RecurringBill = { id: string; description: string; amount: number | string; due_day: number | null; category_id: string | null; account_id: string | null; active: boolean; start_date: string; end_date: string | null; frequency: "monthly" | "quarterly" | "yearly"; notes: string | null; accumulate_future_installments?: boolean };
 type RecurringOccurrence = { id: string; recurring_bill_id: string; due_on: string; amount: number | string; paid_on: string; notes: string | null; transaction_id?: string | null };
 type CashflowSource = {
-  transactions: Array<{id:string;kind:"income"|"expense"|"transfer";description:string;amount:number|string;occurred_on:string}>;
+  transactions: Array<{id:string;kind:"income"|"expense"|"transfer";description:string;amount:number|string;occurred_on:string;due_on:string|null;payment_status?:string|null;paid_amount?:number|string|null}>;
   debts: Array<{id:string;creditor:string;description:string;monthly_amount:number|string|null;due_day:number|null;start_date:string|null;end_date:string|null}>;
-  debtPayments: Array<{debt_id:string;amount:number|string;paid_on:string}>;
+  debtPayments: Array<{debt_id:string;amount:number|string;paid_on:string;due_on:string|null}>;
   invoices: Array<{id:string;credit_card_id:string;original_amount:number|string;due_on:string}>;
   cards: Array<{id:string;name:string}>;
   charges: Array<{invoice_id:string;amount:number|string}>;
-  invoicePayments: Array<{invoice_id:string;amount:number|string}>;
+  invoicePayments: Array<{invoice_id:string;amount:number|string;paid_on:string}>;
   bills: RecurringBill[];
-  occurrences: Array<{recurring_bill_id:string;due_on:string;amount:number|string}>;
+  occurrences: Array<{recurring_bill_id:string;due_on:string;amount:number|string;status?:string|null;paid_on?:string|null}>;
+  overrides: Array<{source_type:string;source_id:string;due_on:string;amount:number|string}>;
+  transactionPayments: Array<{transaction_id:string;amount:number|string;paid_on:string}>;
 };
 type ReportData = { transactions:Transaction[]; budgets:Array<{reference_month:string;planned_amount:number|string}>; debtPayments:Array<{amount:number|string;paid_on:string}>; invoicePayments:Array<{amount:number|string;paid_on:string}>; charges:Array<{amount:number|string;charged_on:string}> };
 type FinancialAlert = { id:string; title:string; description:string; dueOn:string|null; amount:number; severity:"overdue"|"upcoming"|"warning"; source:string };
@@ -73,7 +75,7 @@ const parseBankStatement=(text:string,extension:string):Omit<BankImportRow,"id"|
   return rows;
 };
 
-type CashflowMonth = { month:Date; income:number; expenses:number; recurring:number; debts:number; invoices:number; projectedOutflow:number; result:number; details:Array<{id:string;title:string;dueOn:string;amount:number;kind:string}> };
+type CashflowMonth = { month:Date; income:number; expenses:number; recurring:number; debts:number; invoices:number; pendingExpenses:number; projectedOutflow:number; result:number; details:Array<{id:string;title:string;dueOn:string;amount:number;kind:string}> };
 
 const money = (v: number) => v.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
 const dateBR = (v: string) => new Date(v + "T12:00:00").toLocaleDateString("pt-BR");
@@ -460,19 +462,35 @@ export default function App() {
     cashflowData.charges.forEach(x=>invoiceChargeMap.set(x.invoice_id,(invoiceChargeMap.get(x.invoice_id)??0)+Number(x.amount)));
     cashflowData.invoicePayments.forEach(x=>invoicePaymentMap.set(x.invoice_id,(invoicePaymentMap.get(x.invoice_id)??0)+Number(x.amount)));
     const cardNames=new Map(cashflowData.cards.map(x=>[x.id,x.name]));
+    const transactionPaymentMap=new Map<string,Array<{amount:number;paid_on:string}>>();
+    cashflowData.transactionPayments.forEach(p=>{const rows=transactionPaymentMap.get(p.transaction_id)??[];rows.push({amount:Number(p.amount),paid_on:p.paid_on});transactionPaymentMap.set(p.transaction_id,rows);});
     return Array.from({length:6},(_,index)=>{
       const month=new Date(selectedMonth.getFullYear(),selectedMonth.getMonth()+index,1);
       const start=isoDate(month),end=isoDate(new Date(month.getFullYear(),month.getMonth()+1,1));
       const monthTransactions=cashflowData.transactions.filter(x=>x.occurred_on>=start&&x.occurred_on<end);
-      const income=monthTransactions.filter(x=>x.kind==="income").reduce((s,x)=>s+Number(x.amount),0);
-      const expenses=monthTransactions.filter(x=>x.kind==="expense").reduce((s,x)=>s+Number(x.amount),0);
+      const income=monthTransactions.filter(x=>x.kind==="income"&&x.payment_status!=="pending").reduce((sum,x)=>sum+(x.payment_status==="partial"?Number(x.paid_amount??0):Number(x.amount)),0);
       const details:Array<{id:string;title:string;dueOn:string;amount:number;kind:string}>=[];
-      let recurring=0,debtsTotal=0,invoicesTotal=0;
+      let expenses=0,recurring=0,debtsTotal=0,invoicesTotal=0,pendingExpenses=0;
+      for(const tx of cashflowData.transactions.filter(x=>x.kind==="expense")){
+        const history=transactionPaymentMap.get(tx.id)??[];
+        if(history.length){
+          expenses+=history.filter(p=>p.paid_on>=start&&p.paid_on<end).reduce((sum,p)=>sum+p.amount,0);
+        }else if(tx.occurred_on>=start&&tx.occurred_on<end){
+          if(tx.payment_status==="pending")continue;
+          expenses+=tx.payment_status==="partial"?Number(tx.paid_amount??0):Number(tx.amount);
+        }
+      }
+      expenses+=cashflowData.debtPayments.filter(p=>p.paid_on>=start&&p.paid_on<end).reduce((sum,p)=>sum+Number(p.amount),0);
+      const consumedPendingIds=new Set<string>();
       for(const bill of cashflowData.bills){
         const due=recurringDueDate(bill,month);
         if(!due)continue;
-        const paid=cashflowData.occurrences.filter(x=>x.recurring_bill_id===bill.id&&x.due_on===due).reduce((sum,x)=>sum+Number(x.amount),0);
-        const amount=Math.max(0,Number(bill.amount)-paid);if(amount<=0.009)continue;recurring+=amount;
+        const override=cashflowData.overrides.find(x=>x.source_type==="Conta recorrente"&&x.source_id===bill.id&&x.due_on===due);
+        const matchedPending=cashflowData.transactions.find(x=>x.kind==="expense"&&x.payment_status==="pending"&&(x.due_on||x.occurred_on)===due&&normalizeImportText(x.description).includes(normalizeImportText(bill.description)));
+        if(matchedPending)consumedPendingIds.add(matchedPending.id);
+        const scheduled=Number(override?.amount??matchedPending?.amount??bill.amount);
+        const paid=cashflowData.occurrences.filter(x=>x.recurring_bill_id===bill.id&&x.due_on===due&&(x.status==="paid"||!!x.paid_on)).reduce((sum,x)=>sum+Number(x.amount),0);
+        const amount=Math.max(0,scheduled-paid);if(amount<=0.009)continue;recurring+=amount;
         details.push({id:"bill-"+bill.id+"-"+due,title:bill.description,dueOn:due,amount,kind:paid>0?"Conta recorrente · parcial":"Conta recorrente"});
       }
       for(const debt of cashflowData.debts){
@@ -481,23 +499,35 @@ export default function App() {
         const due=isoDate(new Date(month.getFullYear(),month.getMonth(),Math.min(day,new Date(month.getFullYear(),month.getMonth()+1,0).getDate())));
         if(debt.start_date&&due<debt.start_date)continue;
         if(debt.end_date&&due>debt.end_date)continue;
-        const paid=cashflowData.debtPayments.filter(x=>x.debt_id===debt.id&&x.paid_on>=start&&x.paid_on<end).reduce((s,x)=>s+Number(x.amount),0);
+        const paid=cashflowData.debtPayments.filter(x=>x.debt_id===debt.id&&(x.due_on||x.paid_on)>=start&&(x.due_on||x.paid_on)<end).reduce((sum,x)=>sum+Number(x.amount),0);
         const remaining=Math.max(0,amount-paid);
         if(remaining<=0)continue;
         debtsTotal+=remaining;
         details.push({id:"debt-"+debt.id+"-"+due,title:debt.creditor+" · "+debt.description,dueOn:due,amount:remaining,kind:"Parcela de dívida"});
       }
+      for(const tx of cashflowData.transactions.filter(x=>x.kind==="expense"&&x.payment_status!=="paid"&&x.payment_status!=="pending"?true:x.kind==="expense"&&x.payment_status==="pending")){
+        if(consumedPendingIds.has(tx.id))continue;
+        const due=tx.due_on||tx.occurred_on;
+        if(due<start||due>=end)continue;
+        const history=transactionPaymentMap.get(tx.id)??[];
+        const paid=history.reduce((sum,p)=>sum+p.amount,0)||Number(tx.paid_amount??0);
+        const outstanding=Math.max(0,Number(tx.amount)-paid);
+        if(outstanding<=0.009)continue;
+        pendingExpenses+=outstanding;
+        details.push({id:"transaction-"+tx.id,title:tx.description,dueOn:due,amount:outstanding,kind:"Despesa avulsa pendente"});
+      }
       for(const invoice of cashflowData.invoices){
-        const dueMonth=invoice.due_on<start?start:invoice.due_on;
-        if(dueMonth<start||dueMonth>=end)continue;
+        const overdue=invoice.due_on<start;
+        if(overdue&&index!==0)continue;
+        if(!overdue&&(invoice.due_on<start||invoice.due_on>=end))continue;
         const outstanding=Math.max(0,Number(invoice.original_amount)+(invoiceChargeMap.get(invoice.id)??0)-(invoicePaymentMap.get(invoice.id)??0));
         if(outstanding<=0)continue;
         invoicesTotal+=outstanding;
-        details.push({id:"invoice-"+invoice.id,title:cardNames.get(invoice.credit_card_id)??"Cartão de crédito",dueOn:invoice.due_on,amount:outstanding,kind:invoice.due_on<start?"Fatura em atraso":"Fatura de cartão"});
+        details.push({id:"invoice-"+invoice.id,title:cardNames.get(invoice.credit_card_id)??"Cartão de crédito",dueOn:invoice.due_on,amount:outstanding,kind:overdue?"Fatura em atraso":"Fatura de cartão"});
       }
       details.sort((a,b)=>a.dueOn.localeCompare(b.dueOn));
-      const projectedOutflow=recurring+debtsTotal+invoicesTotal;
-      return {month,income,expenses,recurring,debts:debtsTotal,invoices:invoicesTotal,projectedOutflow,result:income-expenses-projectedOutflow,details};
+      const projectedOutflow=recurring+debtsTotal+invoicesTotal+pendingExpenses;
+      return {month,income,expenses,recurring,debts:debtsTotal,invoices:invoicesTotal,pendingExpenses,projectedOutflow,result:income-expenses-projectedOutflow,details};
     });
   },[cashflowData,selectedMonth]);
   const monthTransactions = useMemo(() => transactions.filter((t) => t.occurred_on>=isoDate(selectedMonth) && t.occurred_on<isoDate(new Date(selectedMonth.getFullYear(),selectedMonth.getMonth()+1,1))),[transactions,selectedMonth]);
@@ -592,19 +622,19 @@ export default function App() {
   const refreshCashflowData=async()=>{
     if(!client||!family?.id)return;
     setCashflowLoading(true);setCashflowError("");
-    const from=isoDate(selectedMonth);
-    const until=isoDate(new Date(selectedMonth.getFullYear(),selectedMonth.getMonth()+6,1));
     try{
-      const [tx,dr,dp,inv,card,bill,occ]=await Promise.all([
-        client.from("transactions").select("id,kind,description,amount,occurred_on").eq("family_id",family.id).gte("occurred_on",from).lt("occurred_on",until),
+      const [tx,dr,dp,inv,card,bill,occ,overrideResult,transactionPaymentResult]=await Promise.all([
+        client.from("transactions").select("id,kind,description,amount,occurred_on,due_on,payment_status,paid_amount").eq("family_id",family.id),
         client.from("debts").select("id,creditor,description,monthly_amount,due_day,start_date,end_date").eq("family_id",family.id).eq("active",true),
-        client.from("debt_payments").select("debt_id,amount,paid_on").eq("family_id",family.id).gte("paid_on",from).lt("paid_on",until),
-        client.from("credit_card_invoices").select("id,credit_card_id,original_amount,due_on").eq("family_id",family.id).lt("due_on",until),
+        client.from("debt_payments").select("debt_id,amount,paid_on,due_on").eq("family_id",family.id),
+        client.from("credit_card_invoices").select("id,credit_card_id,original_amount,due_on").eq("family_id",family.id),
         client.from("credit_cards").select("id,name").eq("family_id",family.id),
         client.from("recurring_bills").select("id,description,amount,due_day,category_id,account_id,active,start_date,end_date,frequency,notes,accumulate_future_installments").eq("family_id",family.id).eq("active",true),
-        client.from("recurring_bill_occurrences").select("recurring_bill_id,due_on,amount").eq("family_id",family.id).gte("due_on",from).lt("due_on",until)
+        client.from("recurring_bill_occurrences").select("recurring_bill_id,due_on,amount,status,paid_on").eq("family_id",family.id),
+        client.from("payable_installment_overrides").select("source_type,source_id,due_on,amount").eq("family_id",family.id),
+        client.from("transaction_payments").select("transaction_id,amount,paid_on").eq("family_id",family.id)
       ]);
-      const failed=[tx,dr,dp,inv,card,bill,occ].find(x=>x.error);
+      const failed=[tx,dr,dp,inv,card,bill,occ,overrideResult,transactionPaymentResult].find(x=>x.error);
       if(failed?.error)throw failed.error;
       const invoices=(inv.data??[]) as CashflowSource["invoices"];
       const ids=invoices.map(x=>x.id);
@@ -622,9 +652,11 @@ export default function App() {
         transactions:(tx.data??[]) as CashflowSource["transactions"],
         debts:(dr.data??[]) as CashflowSource["debts"],
         debtPayments:(dp.data??[]) as CashflowSource["debtPayments"],
-        invoices,cards:(card.data??[]) as CashflowSource["cards"],charges,invoicePayments,
+        invoices,cards:(card.data??[]) as CashflowSource["cards],charges,invoicePayments,
         bills:(bill.data??[]) as RecurringBill[],
-        occurrences:(occ.data??[]) as CashflowSource["occurrences"]
+        occurrences:(occ.data??[]) as CashflowSource["occurrences"],
+        overrides:(overrideResult.data??[]) as CashflowSource["overrides"],
+        transactionPayments:(transactionPaymentResult.data??[]) as CashflowSource["transactionPayments"]
       });
     }catch(e){setCashflowError(e instanceof Error?e.message:"Não foi possível montar a previsão financeira.");}
     finally{setCashflowLoading(false);}
@@ -1208,7 +1240,7 @@ await refreshLinkedFinancialViews();await refreshDebtData();await refreshPayable
           </div>
           <div className="panel module-list"><div className="panel-heading"><div><h3>Detalhamento mensal</h3><p>Valores previstos não são lançamentos contábeis; só entram nas movimentações quando registrados como pagos.</p></div></div>
             {cashflowMonths.map(m=><div className="cashflow-month" key={isoDate(m.month)}><div className="cashflow-month-heading"><strong>{monthLabel(m.month)}</strong><span className={m.result>=0?"positive-text":"negative-text"}>Resultado: {money(m.result)}</span></div>
-              <div className="cashflow-breakdown"><div><span>Receitas</span><b className="positive-text">{money(m.income)}</b></div><div><span>Despesas lançadas</span><b className="negative-text">{money(m.expenses)}</b></div><div><span>Contas recorrentes pendentes</span><b>{money(m.recurring)}</b></div><div><span>Parcelas de dívidas pendentes</span><b>{money(m.debts)}</b></div><div><span>Faturas de cartão em aberto</span><b>{money(m.invoices)}</b></div><div className="cashflow-total"><span>Total de compromissos</span><b>{money(m.projectedOutflow)}</b></div></div>
+              <div className="cashflow-breakdown"><div><span>Receitas</span><b className="positive-text">{money(m.income)}</b></div><div><span>Despesas lançadas</span><b className="negative-text">{money(m.expenses)}</b></div><div><span>Contas recorrentes pendentes</span><b>{money(m.recurring)}</b></div><div><span>Parcelas de dívidas pendentes</span><b>{money(m.debts)}</b></div><div><span>Faturas de cartão em aberto</span><b>{money(m.invoices)}</b></div><div><span>Despesas avulsas pendentes</span><b>{money(m.pendingExpenses)}</b></div><div className="cashflow-total"><span>Total de compromissos</span><b>{money(m.projectedOutflow)}</b></div></div>
               {m.details.length>0?<div className="cashflow-detail-list">{m.details.map(d=><div key={d.id}><span>{d.title}<small>{d.kind} · vencimento {dateBR(d.dueOn)}</small></span><b>{money(d.amount)}</b></div>)}</div>:<p className="empty-inline">Nenhum compromisso futuro cadastrado para este mês.</p>}
             </div>)}
           </div>
