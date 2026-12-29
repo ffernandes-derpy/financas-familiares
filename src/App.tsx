@@ -652,7 +652,7 @@ export default function App() {
         transactions:(tx.data??[]) as CashflowSource["transactions"],
         debts:(dr.data??[]) as CashflowSource["debts"],
         debtPayments:(dp.data??[]) as CashflowSource["debtPayments"],
-        invoices,cards:(card.data??[]) as CashflowSource["cards],charges,invoicePayments,
+        invoices,cards:(card.data??[]) as CashflowSource["cards"],charges,invoicePayments,
         bills:(bill.data??[]) as RecurringBill[],
         occurrences:(occ.data??[]) as CashflowSource["occurrences"],
         overrides:(overrideResult.data??[]) as CashflowSource["overrides"],
