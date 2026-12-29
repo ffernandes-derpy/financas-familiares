@@ -489,7 +489,10 @@ export default function App() {
         const matchedPending=cashflowData.transactions.find(x=>x.kind==="expense"&&(x.payment_status==="pending"||x.payment_status==="partial")&&(x.due_on||x.occurred_on)===due&&normalizeImportText(x.description).includes(normalizeImportText(bill.description)));
         if(matchedPending)consumedPendingIds.add(matchedPending.id);
         const scheduled=Number(override?.amount??matchedPending?.amount??bill.amount);
-        const paidOccurrences=cashflowData.occurrences.filter(x=>x.recurring_bill_id===bill.id&&x.due_on===due&&(x.status==="paid"||!!x.paid_on)).reduce((sum,x)=>sum+Number(x.amount),0);\n        const matchedHistory=matchedPending?(transactionPaymentMap.get(matchedPending.id)??[]):[];\n        const matchedPaid=matchedPending?(matchedHistory.length?matchedHistory.reduce((sum,p)=>sum+p.amount,0):Number(matchedPending.paid_amount??0)):0;\n        const paid=paidOccurrences+matchedPaid;
+        const paidOccurrences=cashflowData.occurrences.filter(x=>x.recurring_bill_id===bill.id&&x.due_on===due&&(x.status==="paid"||!!x.paid_on)).reduce((sum,x)=>sum+Number(x.amount),0);
+        const matchedHistory=matchedPending?(transactionPaymentMap.get(matchedPending.id)??[]):[];
+        const matchedPaid=matchedPending?(matchedHistory.length?matchedHistory.reduce((sum,p)=>sum+p.amount,0):Number(matchedPending.paid_amount??0)):0;
+        const paid=paidOccurrences+matchedPaid;
         const amount=Math.max(0,scheduled-paid);if(amount<=0.009)continue;recurring+=amount;
         details.push({id:"bill-"+bill.id+"-"+due,title:bill.description,dueOn:due,amount,kind:paid>0?"Conta recorrente · parcial":"Conta recorrente"});
       }
