@@ -781,16 +781,16 @@ export default function App() {
   const paidMonthKey=isoDate(selectedMonth).slice(0,7);
    const paidInSelectedMonth=(p:PayableItem)=>p.paymentEvents.filter(event=>event.paidOn.slice(0,7)===paidMonthKey).reduce((sum,event)=>sum+event.amount,0);
    const filteredPayables=payables.filter(p=>payablesFilter==="open"?p.status==="open":payablesFilter==="month"?p.dueOn.slice(0,7)===paidMonthKey:payablesFilter==="due-month-open"?p.status==="open"&&p.dueOn.slice(0,7)===paidMonthKey:payablesFilter==="overdue"?p.status==="open"&&p.dueOn<isoDate(new Date()):payablesFilter==="paid-month"?paidInSelectedMonth(p)>0:payablesFilter==="paid"?p.status==="paid":true);
-  const currentPayablesMonth=isoDate(monthStart(new Date())).slice(0,7);
+  const selectedPayablesMonth=paidMonthKey;
   const groupedPayables=Array.from(filteredPayables.reduce((map,item)=>{
     const summaryItems=filteredPayables.filter(p=>p.groupId===item.groupId);
     const current=map.get(item.groupId);
     if(current){current.items.push(item);}
     else map.set(item.groupId,{
       id:item.groupId,title:item.title,source:item.source,items:[item],
-      openCurrentAndPast:summaryItems.filter(p=>p.dueOn.slice(0,7)<=currentPayablesMonth).reduce((sum,p)=>sum+p.outstanding,0),
+      openCurrentAndPast:summaryItems.filter(p=>p.dueOn.slice(0,7)<=selectedPayablesMonth).reduce((sum,p)=>sum+p.outstanding,0),
       paid:summaryItems.reduce((sum,p)=>sum+p.paid,0),
-      outstanding:summaryItems.filter(p=>item.source!=="Conta recorrente"||p.accumulateFuture||p.dueOn.slice(0,7)<=currentPayablesMonth).reduce((sum,p)=>sum+p.outstanding,0)
+      outstanding:summaryItems.filter(p=>item.source!=="Conta recorrente"||p.accumulateFuture||p.dueOn.slice(0,7)<=selectedPayablesMonth).reduce((sum,p)=>sum+p.outstanding,0)
     });
     return map;
   },new Map<string,{id:string;title:string;source:PayableItem["source"];items:PayableItem[];openCurrentAndPast:number;paid:number;outstanding:number}>()).values()).sort((a,b)=>a.title.localeCompare(b.title));
