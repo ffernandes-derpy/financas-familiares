@@ -483,6 +483,18 @@ export default function App() {
       expenses+=cashflowData.debtPayments.filter(p=>p.paid_on>=start&&p.paid_on<end).reduce((sum,p)=>sum+Number(p.amount),0);
       const consumedPendingIds=new Set<string>();
       for(const bill of cashflowData.bills){
+        if(index===0&&bill.start_date){
+          const firstBillMonth=monthStart(new Date(bill.start_date+"T12:00:00"));
+          for(let offset=0;offset<120;offset++){
+            const pastMonth=new Date(firstBillMonth.getFullYear(),firstBillMonth.getMonth()+offset,1);
+            if(pastMonth>=month)break;
+            const pastDue=recurringDueDate(bill,pastMonth);if(!pastDue)continue;
+            const pastOverride=cashflowData.overrides.find(x=>x.source_type==="Conta recorrente"&&x.source_id===bill.id&&x.due_on===pastDue);
+            const pastPaid=cashflowData.occurrences.filter(x=>x.recurring_bill_id===bill.id&&x.due_on===pastDue&&(x.status==="paid"||!!x.paid_on)).reduce((sum,x)=>sum+Number(x.amount),0);
+            const pastOutstanding=Math.max(0,Number(pastOverride?.amount??bill.amount)-pastPaid);
+            if(pastOutstanding>0.009){recurring+=pastOutstanding;details.push({id:"bill-"+bill.id+"-"+pastDue,title:bill.description,dueOn:pastDue,amount:pastOutstanding,kind:"Conta recorrente em atraso"});}
+          }
+        }
         const due=recurringDueDate(bill,month);
         if(!due)continue;
         const override=cashflowData.overrides.find(x=>x.source_type==="Conta recorrente"&&x.source_id===bill.id&&x.due_on===due);
@@ -499,25 +511,37 @@ export default function App() {
       for(const debt of cashflowData.debts){
         const amount=Number(debt.monthly_amount??0),day=debt.due_day;
         if(amount<=0||!day)continue;
+        if(index===0&&debt.start_date){
+          const firstDebtMonth=monthStart(new Date(debt.start_date+"T12:00:00"));
+          for(let offset=0;offset<120;offset++){
+            const pastMonth=new Date(firstDebtMonth.getFullYear(),firstDebtMonth.getMonth()+offset,1);
+            if(pastMonth>=month)break;
+            const pastDue=isoDate(new Date(pastMonth.getFullYear(),pastMonth.getMonth(),Math.min(day,new Date(pastMonth.getFullYear(),pastMonth.getMonth()+1,0).getDate())));
+            if(pastDue<debt.start_date||(debt.end_date&&pastDue>debt.end_date))continue;
+            const pastStart=isoDate(pastMonth),pastEnd=isoDate(new Date(pastMonth.getFullYear(),pastMonth.getMonth()+1,1));
+            const pastPaid=cashflowData.debtPayments.filter(x=>x.debt_id===debt.id&&(x.due_on||x.paid_on)>=pastStart&&(x.due_on||x.paid_on)<pastEnd).reduce((sum,x)=>sum+Number(x.amount),0);
+            const pastOutstanding=Math.max(0,amount-pastPaid);
+            if(pastOutstanding>0.009){debtsTotal+=pastOutstanding;details.push({id:"debt-"+debt.id+"-"+pastDue,title:debt.creditor+" · "+debt.description,dueOn:pastDue,amount:pastOutstanding,kind:"Parcela de dívida em atraso"});}
+          }
+        }
         const due=isoDate(new Date(month.getFullYear(),month.getMonth(),Math.min(day,new Date(month.getFullYear(),month.getMonth()+1,0).getDate())));
         if(debt.start_date&&due<debt.start_date)continue;
         if(debt.end_date&&due>debt.end_date)continue;
         const paid=cashflowData.debtPayments.filter(x=>x.debt_id===debt.id&&(x.due_on||x.paid_on)>=start&&(x.due_on||x.paid_on)<end).reduce((sum,x)=>sum+Number(x.amount),0);
         const remaining=Math.max(0,amount-paid);
-        if(remaining<=0)continue;
-        debtsTotal+=remaining;
-        details.push({id:"debt-"+debt.id+"-"+due,title:debt.creditor+" · "+debt.description,dueOn:due,amount:remaining,kind:"Parcela de dívida"});
+        if(remaining>0.009){debtsTotal+=remaining;details.push({id:"debt-"+debt.id+"-"+due,title:debt.creditor+" · "+debt.description,dueOn:due,amount:remaining,kind:"Parcela de dívida"});}
       }
       for(const tx of cashflowData.transactions.filter(x=>x.kind==="expense"&&(x.payment_status==="pending"||x.payment_status==="partial"))){
         if(consumedPendingIds.has(tx.id))continue;
         const due=tx.due_on||tx.occurred_on;
-        if(due<start||due>=end)continue;
+        const overdue=due<start;
+        if((overdue&&index!==0)||(!overdue&&due>=end))continue;
         const history=transactionPaymentMap.get(tx.id)??[];
         const paid=history.reduce((sum,p)=>sum+p.amount,0)||Number(tx.paid_amount??0);
         const outstanding=Math.max(0,Number(tx.amount)-paid);
         if(outstanding<=0.009)continue;
         pendingExpenses+=outstanding;
-        details.push({id:"transaction-"+tx.id,title:tx.description,dueOn:due,amount:outstanding,kind:"Despesa avulsa pendente"});
+        details.push({id:"transaction-"+tx.id,title:tx.description,dueOn:due,amount:outstanding,kind:overdue?"Despesa avulsa em atraso":"Despesa avulsa pendente"});
       }
       for(const invoice of cashflowData.invoices){
         const overdue=invoice.due_on<start;
