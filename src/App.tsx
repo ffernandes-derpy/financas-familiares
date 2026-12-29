@@ -783,8 +783,7 @@ export default function App() {
    const filteredPayables=payables.filter(p=>payablesFilter==="open"?p.status==="open":payablesFilter==="month"?p.dueOn.slice(0,7)===paidMonthKey:payablesFilter==="due-month-open"?p.status==="open"&&p.dueOn.slice(0,7)===paidMonthKey:payablesFilter==="overdue"?p.status==="open"&&p.dueOn<isoDate(new Date()):payablesFilter==="paid-month"?paidInSelectedMonth(p)>0:payablesFilter==="paid"?p.status==="paid":true);
   const currentPayablesMonth=isoDate(monthStart(new Date())).slice(0,7);
   const groupedPayables=Array.from(filteredPayables.reduce((map,item)=>{
-    const allItems=payables.filter(p=>p.groupId===item.groupId);
-    const summaryItems=["overdue","due-month-open","paid-month"].includes(payablesFilter)?filteredPayables.filter(p=>p.groupId===item.groupId):allItems;
+    const summaryItems=filteredPayables.filter(p=>p.groupId===item.groupId);
     const current=map.get(item.groupId);
     if(current){current.items.push(item);}
     else map.set(item.groupId,{
