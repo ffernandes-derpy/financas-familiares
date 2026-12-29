@@ -20,7 +20,7 @@ type RecurringOccurrence = { id: string; recurring_bill_id: string; due_on: stri
 type CashflowSource = {
   transactions: Array<{id:string;kind:"income"|"expense"|"transfer";description:string;amount:number|string;occurred_on:string;due_on:string|null;payment_status?:string|null;paid_amount?:number|string|null}>;
   debts: Array<{id:string;creditor:string;description:string;monthly_amount:number|string|null;due_day:number|null;start_date:string|null;end_date:string|null}>;
-  debtPayments: Array<{debt_id:string;amount:number|string;paid_on:string;due_on:string|null}>;
+  debtPayments: Array<{debt_id:string;amount:number|string;paid_on:string;due_on:string|null;notes?:string|null}>;
   invoices: Array<{id:string;credit_card_id:string;original_amount:number|string;due_on:string}>;
   cards: Array<{id:string;name:string}>;
   charges: Array<{invoice_id:string;amount:number|string}>;
@@ -480,7 +480,7 @@ export default function App() {
           expenses+=tx.payment_status==="partial"?Number(tx.paid_amount??0):Number(tx.amount);
         }
       }
-      expenses+=cashflowData.debtPayments.filter(p=>p.paid_on>=start&&p.paid_on<end).reduce((sum,p)=>sum+Number(p.amount),0);
+      expenses+=cashflowData.debtPayments.filter(p=>p.paid_on>=start&&p.paid_on<end&&!((p.notes??"").toLocaleLowerCase("pt-BR").includes("migrad"))).reduce((sum,p)=>sum+Number(p.amount),0);
       const consumedPendingIds=new Set<string>();
       for(const bill of cashflowData.bills){
         if(index===0&&bill.start_date){
@@ -653,7 +653,7 @@ export default function App() {
       const [tx,dr,dp,inv,card,bill,occ,overrideResult,transactionPaymentResult]=await Promise.all([
         client.from("transactions").select("id,kind,description,amount,occurred_on,due_on,payment_status,paid_amount").eq("family_id",family.id),
         client.from("debts").select("id,creditor,description,monthly_amount,due_day,start_date,end_date").eq("family_id",family.id).eq("active",true),
-        client.from("debt_payments").select("debt_id,amount,paid_on,due_on").eq("family_id",family.id),
+        client.from("debt_payments").select("debt_id,amount,paid_on,due_on,notes").eq("family_id",family.id),
         client.from("credit_card_invoices").select("id,credit_card_id,original_amount,due_on").eq("family_id",family.id),
         client.from("credit_cards").select("id,name").eq("family_id",family.id),
         client.from("recurring_bills").select("id,description,amount,due_day,category_id,account_id,active,start_date,end_date,frequency,notes,accumulate_future_installments").eq("family_id",family.id).eq("active",true),
