@@ -789,7 +789,7 @@ export default function App() {
     else map.set(item.groupId,{
       id:item.groupId,title:item.title,source:item.source,items:[item],
       openCurrentAndPast:summaryItems.filter(p=>p.dueOn.slice(0,7)<=selectedPayablesMonth).reduce((sum,p)=>sum+p.outstanding,0),
-      paid:summaryItems.reduce((sum,p)=>sum+p.paid,0),
+      paid:summaryItems.filter(p=>p.dueOn.slice(0,7)===selectedPayablesMonth).reduce((sum,p)=>sum+p.paid,0),
       outstanding:summaryItems.filter(p=>item.source!=="Conta recorrente"||p.accumulateFuture||p.dueOn.slice(0,7)<=selectedPayablesMonth).reduce((sum,p)=>sum+p.outstanding,0)
     });
     return map;
